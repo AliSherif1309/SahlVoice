@@ -124,4 +124,8 @@
     <string name="update_install_downloaded">تثبيت التحديث الذي تم تنزيله</string>
     <string name="update_allow_install">اسمح بتثبيت التطبيقات من سهل فويس في إعدادات أندرويد، ثم عُد لتثبيت التحديث.</string>
     <string name="update_install_failed">تعذّر فتح مثبّت التطبيقات. حاول مرة أخرى.</string>
+    <string name="union_title">اتحاد سهل</string>
+    <string name="union_voice">الصوت</string>
+    <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة.</string>
+    <string name="union_open_failed">تعذّر فتح التطبيق.</string>
 </resources>
