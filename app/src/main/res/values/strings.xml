@@ -102,4 +102,26 @@
     <string name="gemini_daily_limit_hint">Daily request limit</string>
     <string name="gemini_invalid_limit">Enter a whole number from 0 to 2147483647.</string>
     <string name="gemini_automatic_limit">Use automatic limit</string>
+    <string name="quick_model_lite">Lite</string>
+    <string name="quick_model_hydrogen">Hydrogen (%1$s)</string>
+    <string name="quick_model_custom">Custom</string>
+    <string name="quick_model_action">%1$s. Switch Gemini model</string>
+    <string name="updates">Updates</string>
+    <string name="update_current_version">Current version: %1$s</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking for updates.</string>
+    <string name="update_up_to_date">You\'re up to date</string>
+    <string name="update_check_failed">Couldn\'t check for updates. Try again.</string>
+    <string name="update_no_apk">The latest release has no APK available.</string>
+    <string name="update_available">Update available: %1$s</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_automatic_on">Automatic update checks: On</string>
+    <string name="update_automatic_off">Automatic update checks: Off</string>
+    <string name="update_downloading">Downloading update.</string>
+    <string name="update_download_progress">Downloading update %1$s</string>
+    <string name="update_download_ready">Update downloaded. Ready to install.</string>
+    <string name="update_download_failed">Couldn\'t download the update. Try again.</string>
+    <string name="update_install_downloaded">Install downloaded update</string>
+    <string name="update_allow_install">Allow app installation from Sahl Voice in Android settings, then return to install the update.</string>
+    <string name="update_install_failed">Couldn\'t open the installer. Try again.</string>
 </resources>

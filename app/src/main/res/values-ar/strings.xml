@@ -102,4 +102,26 @@
     <string name="gemini_daily_limit_hint">الحد اليومي للطلبات</string>
     <string name="gemini_invalid_limit">أدخل عددًا صحيحًا بين ٠ و٢١٤٧٤٨٣٦٤٧.</string>
     <string name="gemini_automatic_limit">استخدام الحد التلقائي</string>
+    <string name="quick_model_lite">لايت</string>
+    <string name="quick_model_hydrogen">هيدروجين (%1$s)</string>
+    <string name="quick_model_custom">مخصص</string>
+    <string name="quick_model_action">%1$s. تبديل نموذج Gemini</string>
+    <string name="updates">التحديثات</string>
+    <string name="update_current_version">الإصدار الحالي: %1$s</string>
+    <string name="update_check">التحقق من التحديثات</string>
+    <string name="update_checking">جارٍ التحقق من التحديثات.</string>
+    <string name="update_up_to_date">لديك أحدث إصدار</string>
+    <string name="update_check_failed">تعذّر التحقق من التحديثات. حاول مرة أخرى.</string>
+    <string name="update_no_apk">لا يتوفر ملف APK لأحدث إصدار.</string>
+    <string name="update_available">يتوفر تحديث: %1$s</string>
+    <string name="update_download_install">تنزيل وتثبيت</string>
+    <string name="update_automatic_on">التحقق التلقائي من التحديثات: مفعّل</string>
+    <string name="update_automatic_off">التحقق التلقائي من التحديثات: متوقف</string>
+    <string name="update_downloading">جارٍ تنزيل التحديث.</string>
+    <string name="update_download_progress">جارٍ تنزيل التحديث %1$s</string>
+    <string name="update_download_ready">تم تنزيل التحديث. يمكنك تثبيته الآن.</string>
+    <string name="update_download_failed">تعذّر تنزيل التحديث. حاول مرة أخرى.</string>
+    <string name="update_install_downloaded">تثبيت التحديث الذي تم تنزيله</string>
+    <string name="update_allow_install">اسمح بتثبيت التطبيقات من سهل فويس في إعدادات أندرويد، ثم عُد لتثبيت التحديث.</string>
+    <string name="update_install_failed">تعذّر فتح مثبّت التطبيقات. حاول مرة أخرى.</string>
 </resources>

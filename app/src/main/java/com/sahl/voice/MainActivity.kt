@@ -34,6 +34,15 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val updateExecutor = Executors.newSingleThreadExecutor()
+    private val updater by lazy { AppUpdater(applicationContext) }
+    private lateinit var updateStatus: TextView
+    private lateinit var checkUpdates: Button
+    private lateinit var updateAction: Button
+    private var availableUpdate: AppUpdater.Release? = null
+    private var downloadedUpdate = false
+    private var waitingForInstallPermission = false
+    private var resumed = false
     private val historyExecutor = Executors.newSingleThreadExecutor()
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
     private val geminiUsage by lazy { GeminiUsageTracker(this) }
@@ -66,6 +75,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         prefs = SecurePrefs(this)
+        downloadedUpdate = savedInstanceState?.getBoolean("downloaded_update") == true &&
+            AppUpdater.updateApk(this).isFile
+        waitingForInstallPermission = savedInstanceState?.getBoolean("waiting_for_install_permission") == true
         SahlUi.edgeToEdge(this)
         val page = SahlUi.column(this).apply { setBackgroundColor(SahlUi.surface(this@MainActivity)) }
         fun heading(id: Int) { page.addView(SahlUi.text(this, getString(id), 22f)) }
@@ -85,6 +97,7 @@ class MainActivity : Activity() {
             active = SahlUi.button(this, "") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             box.addView(microphone); box.addView(enabled); box.addView(active)
         }
+        card(R.string.updates, ::updatesCard)
         card(R.string.api_configuration) { box ->
             keyStatus = SahlUi.text(this, ""); box.addView(keyStatus)
             val input = keyInput(R.string.api_key)
@@ -101,7 +114,7 @@ class MainActivity : Activity() {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 setSingleLine(true); setText(prefs.model); setTextColor(SahlUi.ink(this@MainActivity))
             }
-            listOf(SecurePrefs.DEFAULT_MODEL, "gemini-4-hydrogen").forEach { model ->
+            listOf(SecurePrefs.DEFAULT_MODEL, SecurePrefs.HYDROGEN_MODEL).forEach { model ->
                 box.addView(SahlUi.button(this, model) {
                     prefs.model = model
                     custom.setText(model)
@@ -170,9 +183,160 @@ class MainActivity : Activity() {
         SahlUi.applySystemBarAppearance(this)
         SahlUi.insets(page)
         if (Build.VERSION.SDK_INT >= 33) back = Back33.register(this)
+        val sinceLastCheck = System.currentTimeMillis() - prefs.lastUpdateCheck
+        if (prefs.automaticUpdateChecks && sinceLastCheck >= UPDATE_CHECK_INTERVAL_MS && !downloadedUpdate) {
+            checkForUpdates(manual = false)
+        }
     }
     private fun cardBackground() =
         SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
+
+    private fun updatesCard(box: LinearLayout) {
+        box.addView(SahlUi.text(this, getString(R.string.update_current_version, BuildConfig.VERSION_NAME)))
+        updateStatus = SahlUi.text(this, "").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        box.addView(updateStatus)
+        checkUpdates = SahlUi.button(this, getString(R.string.update_check)) { checkForUpdates(manual = true) }
+        box.addView(checkUpdates)
+        updateAction = SahlUi.button(this, "") {
+            if (downloadedUpdate) installUpdate()
+            else availableUpdate?.let(::showUpdateSheet)
+        }
+        box.addView(updateAction)
+        refreshUpdateAction()
+        box.addView(SahlUi.button(this, "") {}.apply {
+            fun updateLabel() {
+                val enabled = prefs.automaticUpdateChecks
+                text = getString(if (enabled) R.string.update_automatic_on else R.string.update_automatic_off)
+                isSelected = enabled
+                setTextColor(if (enabled) 0xFF142A23.toInt() else SahlUi.ink(this@MainActivity))
+                backgroundTintList = ColorStateList.valueOf(
+                    if (enabled) SahlUi.GOLD else if (SahlUi.dark(this@MainActivity)) 0xFF203C32.toInt() else 0xFFE2F0EA.toInt()
+                )
+            }
+            updateLabel()
+            setOnClickListener {
+                prefs.automaticUpdateChecks = !prefs.automaticUpdateChecks
+                updateLabel()
+            }
+        })
+    }
+
+    private fun refreshUpdateAction() {
+        val release = availableUpdate
+        updateAction.visibility = if (downloadedUpdate || release != null) View.VISIBLE else View.GONE
+        updateAction.text = when {
+            downloadedUpdate -> getString(R.string.update_install_downloaded)
+            release != null -> getString(R.string.update_available, release.tag)
+            else -> ""
+        }
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        checkUpdates.isEnabled = false
+        updateAction.isEnabled = false
+        prefs.lastUpdateCheck = System.currentTimeMillis()
+        if (manual) updateStatus.setText(R.string.update_checking)
+        updateExecutor.execute {
+            val response = runCatching { updater.latestRelease() }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                checkUpdates.isEnabled = true
+                updateAction.isEnabled = true
+                response.fold({ release ->
+                    val newer = release?.takeIf { isNewerVersion(it.tag, BuildConfig.VERSION_NAME) }
+                    availableUpdate = newer?.takeIf { it.apkUrl != null }
+                    when {
+                        newer == null && manual -> updateStatus.setText(R.string.update_up_to_date)
+                        newer != null && availableUpdate == null && manual -> updateStatus.setText(R.string.update_no_apk)
+                        else -> updateStatus.text = ""
+                    }
+                    if (manual && resumed && !downloadedUpdate) availableUpdate?.let(::showUpdateSheet)
+                }, {
+                    if (manual) updateStatus.setText(R.string.update_check_failed)
+                })
+                refreshUpdateAction()
+            }
+        }
+    }
+
+    private fun showUpdateSheet(release: AppUpdater.Release) {
+        val dialog = Dialog(this)
+        val sheet = SahlUi.column(this).apply {
+            background = cardBackground()
+            layoutDirection = resources.configuration.layoutDirection
+        }
+        sheet.addView(SahlUi.text(this, getString(R.string.update_available, release.tag), 20f))
+        sheet.addView(SahlUi.button(this, getString(R.string.update_download_install)) {
+            dialog.dismiss()
+            downloadUpdate(release)
+        })
+        sheet.addView(SahlUi.button(this, getString(R.string.cancel)) { dialog.dismiss() })
+        dialog.setContentView(sheet)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(-1, -2)
+        }
+    }
+
+    private fun downloadUpdate(release: AppUpdater.Release) {
+        checkUpdates.isEnabled = false
+        updateAction.isEnabled = false
+        updateStatus.setText(R.string.update_downloading)
+        updateExecutor.execute {
+            val result = runCatching {
+                updater.download(release) { progress ->
+                    if (progress != null) runOnUiThread {
+                        if (!isDestroyed && !isFinishing) {
+                            val percent = NumberFormat.getPercentInstance(resources.configuration.locales[0])
+                            updateStatus.text = getString(R.string.update_download_progress, percent.format(progress / 100.0))
+                        }
+                    }
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                checkUpdates.isEnabled = true
+                updateAction.isEnabled = true
+                downloadedUpdate = result.isSuccess
+                refreshUpdateAction()
+                updateStatus.setText(if (downloadedUpdate) R.string.update_download_ready else R.string.update_download_failed)
+                if (downloadedUpdate && resumed) installUpdate()
+            }
+        }
+    }
+
+    private fun installUpdate() {
+        try {
+            if (updater.canInstall()) {
+                updater.install()
+            } else {
+                updateStatus.setText(R.string.update_allow_install)
+                waitingForInstallPermission = true
+                startActivityForResult(updater.installSettingsIntent(), UPDATE_INSTALL_PERMISSION)
+            }
+        } catch (_: Exception) {
+            waitingForInstallPermission = false
+            downloadedUpdate = AppUpdater.updateApk(this).isFile
+            refreshUpdateAction()
+            updateStatus.setText(R.string.update_install_failed)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == UPDATE_INSTALL_PERMISSION && waitingForInstallPermission) {
+            waitingForInstallPermission = false
+            if (updater.canInstall()) installUpdate()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("downloaded_update", downloadedUpdate)
+        outState.putBoolean("waiting_for_install_permission", waitingForInstallPermission)
+        super.onSaveInstanceState(outState)
+    }
 
     private fun geminiUsageCard(box: LinearLayout) {
         val gap = SahlUi.dp(this, 8)
@@ -471,6 +635,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        resumed = true
         fun status(label: Int, ready: Boolean) = getString(R.string.check_item,getString(label),getString(if (ready) R.string.status_ready else R.string.status_needed))
         microphone.text = status(R.string.microphone, checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         val manager = getSystemService(InputMethodManager::class.java)
@@ -483,12 +648,19 @@ class MainActivity : Activity() {
         loadHistory()
     }
     override fun onPause() {
+        resumed = false
         usageCountdown.removeCallbacks(usageTick)
         super.onPause()
     }
     override fun onDestroy() {
         if (Build.VERSION.SDK_INT >= 33) back?.let { Back33.unregister(this,it) }
+        updateExecutor.shutdownNow()
         executor.shutdownNow(); historyExecutor.shutdown(); super.onDestroy()
+    }
+
+    private companion object {
+        const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
+        const val UPDATE_INSTALL_PERMISSION = 11
     }
 }
 
