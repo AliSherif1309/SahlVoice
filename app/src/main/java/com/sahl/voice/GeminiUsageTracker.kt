@@ -13,16 +13,29 @@ internal class GeminiUsageTracker(
 ) {
     constructor(context: Context) : this(context.getSharedPreferences("gemini_usage", Context.MODE_PRIVATE))
 
-    data class DailyUsage(val requestsToday: Long, val tokensToday: Long, val learnedDailyLimit: Int?)
+    data class DailyUsage(
+        val requestsToday: Long,
+        val tokensToday: Long,
+        val learnedDailyLimit: Int?,
+        val dailyLimit: Int? = learnedDailyLimit
+    ) {
+        val remainingRequests: Long?
+            get() = dailyLimit?.let { (it - requestsToday).coerceAtLeast(0) }
+
+        val usedFraction: Double?
+            get() = dailyLimit?.let { if (it == 0) 1.0 else (requestsToday.toDouble() / it).coerceIn(0.0, 1.0) }
+    }
     data class RequestDay(val date: LocalDate, val revision: Long)
 
     fun usage(model: String): DailyUsage = synchronized(lock) {
         val today = dateAt(now()).toString()
         val isToday = prefs.getString("$model.date", null) == today
+        val learned = prefs.getInt("$model.limit", -1).takeIf { it >= 0 }
         DailyUsage(
             if (isToday) prefs.getLong("$model.requests", 0) else 0,
             if (isToday) prefs.getLong("$model.tokens", 0) else 0,
-            prefs.getInt("$model.limit", -1).takeIf { it >= 0 }
+            learned,
+            prefs.getInt("$model.customLimit", -1).takeIf { it >= 0 } ?: learned ?: defaultDailyLimits[model]
         )
     }
 
@@ -45,7 +58,13 @@ internal class GeminiUsageTracker(
     }
 
     fun learnDailyLimit(model: String, limit: Int) = synchronized(lock) {
-        prefs.edit().putInt("$model.limit", limit).apply()
+        prefs.edit().putInt("$model.limit", limit).remove("$model.customLimit").apply()
+    }
+
+    fun setCustomDailyLimit(model: String, limit: Int?) = synchronized(lock) {
+        val edit = prefs.edit()
+        if (limit == null) edit.remove("$model.customLimit") else edit.putInt("$model.customLimit", limit)
+        edit.apply()
     }
 
     fun reset(model: String) = synchronized(lock) {
@@ -55,6 +74,7 @@ internal class GeminiUsageTracker(
 
     companion object {
         private val lock = Any()
+        private val defaultDailyLimits = mapOf("gemini-4-hydrogen" to 20, "gemini-3.5-flash-lite" to 1000)
         private val pacific = ZoneId.of("America/Los_Angeles")
         private fun dateAt(now: Instant) = now.atZone(pacific).toLocalDate()
 

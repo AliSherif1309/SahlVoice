@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -27,6 +28,7 @@ class SahlVoiceImeService : InputMethodService() {
     private val executor = Executors.newSingleThreadExecutor()
     private val recorder by lazy { AudioRecorderHelper(this) }
     private val usage by lazy { GeminiUsageTracker(this) }
+    private val geminiClient = GeminiVoiceClient()
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
     private class StreamCommitError : Exception()
 
@@ -41,7 +43,16 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var level: ProgressBar
     private val modes = mutableListOf<Button>()
     private var mode = DictationMode.CHAT
+    private var inputRoot: View? = null
     private var recording = false
+        set(value) {
+            field = value
+            inputRoot?.keepScreenOn = value
+            window?.window?.let { imeWindow ->
+                val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                if (value) imeWindow.addFlags(flag) else imeWindow.clearFlags(flag)
+            }
+        }
     private var busy = false
     private var awaitingSend = false
     private var cached: File? = null
@@ -75,6 +86,9 @@ class SahlVoiceImeService : InputMethodService() {
         ui = SahlUi.localized(this)
         mode = prefs.mode
         val panel = SahlUi.column(ui).apply { setBackgroundColor(SahlUi.surface(ui)); layoutDirection = ui.resources.configuration.layoutDirection }
+        inputRoot?.keepScreenOn = false
+        inputRoot = panel
+        panel.keepScreenOn = recording
         val strip = LinearLayout(ui)
         modes.clear()
         DictationMode.entries.forEach { value ->
@@ -162,8 +176,17 @@ class SahlVoiceImeService : InputMethodService() {
             if (!prefs.hasDictationKey()) { render(R.string.missing_key); openSetup(); return }
         } catch (_: Exception) { render(R.string.storage_error); openSetup(); return }
         resetSession()
-        try { recorder.start(); recording = true; started = SystemClock.elapsedRealtime(); render(R.string.listening); handler.post(tick) }
-        catch (_: Exception) { recorder.cancel(); render(R.string.record_error) }
+        try {
+            recorder.start()
+            recording = true
+            started = SystemClock.elapsedRealtime()
+            render(R.string.listening)
+            handler.post(tick)
+        } catch (_: Exception) {
+            recording = false
+            recorder.cancel()
+            render(R.string.record_error)
+        }
     }
     private fun stopAndSend() {
         handler.removeCallbacks(tick)
@@ -190,7 +213,7 @@ class SahlVoiceImeService : InputMethodService() {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
-                        GeminiVoiceClient().stream(geminiKey, geminiModel, mode, bytes, glossary, usage) { delta ->
+                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
                         }

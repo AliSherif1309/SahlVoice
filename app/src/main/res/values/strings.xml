@@ -85,13 +85,21 @@
     <string name="history_error">Could not access dictation history.</string>
     <string name="transcribed_by">Transcribed by %1$s</string>
     <string name="gemini_usage">Gemini Usage</string>
-    <string name="gemini_requests_today">Requests today: %1$s</string>
-    <string name="gemini_tokens_today">Tokens today: %1$s</string>
+    <string name="gemini_requests_today">Used: %1$s</string>
+    <string name="gemini_tokens_today">Tokens: %1$s</string>
     <string name="gemini_usage_fraction">%1$s / %2$s</string>
     <string name="gemini_reset_countdown">Resets in %1$sh %2$sm</string>
     <string name="gemini_usage_local">Counts Gemini requests from this app. Resets at midnight Pacific Time.</string>
-    <string name="reset_counter">Reset Counter</string>
+    <string name="reset_counter">Reset</string>
     <string name="ai_studio_limits">Open AI Studio Limits</string>
     <string name="browser_unavailable">Install a browser to open AI Studio.</string>
     <string name="partial_transcript">Dictation stopped. The text already inserted is still in the field.</string>
+    <string name="gemini_http_failure">HTTP %1$s</string>
+    <string name="gemini_http_failure_detail">HTTP %1$s: %2$s</string>
+    <string name="gemini_requests_left">%1$s left today</string>
+    <string name="gemini_limit_reached">Limit reached</string>
+    <string name="gemini_edit_limit">Edit limit</string>
+    <string name="gemini_daily_limit_hint">Daily request limit</string>
+    <string name="gemini_invalid_limit">Enter a whole number from 0 to 2147483647.</string>
+    <string name="gemini_automatic_limit">Use automatic limit</string>
 </resources>
