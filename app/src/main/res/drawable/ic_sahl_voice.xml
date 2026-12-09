@@ -1,5 +1,54 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#D4A359" android:pathData="M24,4H84Q104,4 104,24V84Q104,104 84,104H24Q4,104 4,84V24Q4,4 24,4Z"/>
-    <path android:fillColor="#0E4D3B" android:pathData="M25,8H83Q100,8 100,25V83Q100,100 83,100H25Q8,100 8,83V25Q8,8 25,8Z"/>
-    <path android:fillColor="#D4A359" android:pathData="M54,58A12,12 0,0 0,66 46V33A12,12 0,0 0,42 33V46A12,12 0,0 0,54 58Z M30,45H36V48A18,18 0,0 0,72 48V45H78V48A24,24 0,0 1,57 72V83H51V72A24,24 0,0 1,30 48Z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep Emerald Radial Gradient -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="38"
+                android:gradientRadius="76"
+                android:startColor="#116B54"
+                android:endColor="#07382C" />
+        </aapt:attr>
+    </path>
+    <!-- Subtle 8-point Islamic geometric star watermark -->
+    <path
+        android:pathData="M24,20h60a4,4 0,0 1,4 4v60a4,4 0,0 1,-4 4h-60a4,4 0,0 1,-4 -4v-60a4,4 0,0 1,4 -4z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.06"
+        android:fillColor="#00000000" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="45">
+        <path
+            android:pathData="M24,20h60a4,4 0,0 1,4 4v60a4,4 0,0 1,-4 4h-60a4,4 0,0 1,-4 -4v-60a4,4 0,0 1,4 -4z"
+            android:strokeWidth="1.2"
+            android:strokeColor="#FFFFFF"
+            android:strokeAlpha="0.06"
+            android:fillColor="#00000000" />
+    </group>
+
+    <!-- Signature Gold Seal Frame -->
+    <path android:pathData="M37,19h34a18,18 0,0 1,18 18v34a18,18 0,0 1,-18 18h-34a18,18 0,0 1,-18 -18v-34a18,18 0,0 1,18 -18z" android:strokeWidth="2.4" android:strokeAlpha="0.92" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="19" android:startY="19" android:endX="89" android:endY="89">
+                <item android:offset="0.0" android:color="#F7D36A" />
+                <item android:offset="0.5" android:color="#D4AF37" />
+                <item android:offset="1.0" android:color="#B88922" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,16.8a2.2,2.2 0,1 1,0 4.4a2.2,2.2 0,1 1,0 -4.4z" android:fillColor="#F7D36A" />
+    <!-- App Glyph: microphone -->
+    <path android:pathData="M54,32a10,10 0,0 1,10 10v10a10,10 0,0 1,-20 0V42a10,10 0,0 1,10 -10z" android:fillColor="#FFF8E7" />
+    <path android:pathData="M34,49h6v3a14,14 0,0 0,28 0v-3h6v3a20,20 0,0 1,-17 19.8V76h-6v-4.2A20,20 0,0 1,34 52z" android:fillColor="#FFF8E7" />
+    <path android:pathData="M47,75h14a2.5,2.5 0,0 1,0 5H47a2.5,2.5 0,0 1,0 -5z" android:fillColor="#F5C84C" />
 </vector>
