@@ -7,6 +7,7 @@ import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Base64
 
 sealed class VoiceError : Exception() {
@@ -20,6 +21,10 @@ sealed class VoiceError : Exception() {
 
 class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     data class Request(val url: URL, val headers: Map<String, String>, val body: String)
+    internal data class ConnectionError(val status: Int, val detail: String) :
+        Exception(if (detail.isEmpty()) "HTTP $status" else "HTTP $status: $detail")
+
+    private val modelsWithoutThinking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun request(
         key: String,
@@ -28,7 +33,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         audio: ByteArray? = null,
         glossary: String = "",
         streaming: Boolean = false,
-        thinkingConfig: Boolean = true
+        thinkingConfig: Boolean = audio != null,
+        temperature: Boolean = true
     ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
@@ -37,14 +43,15 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
             .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
         parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
-        val generationConfig = JSONObject().put("temperature", 0.2)
-        if (thinkingConfig) generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        val generationConfig = JSONObject()
+        if (temperature) generationConfig.put("temperature", 0.2)
+        if (audio != null && thinkingConfig) generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else instruction(mode, glossary)))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            .put("generationConfig", generationConfig).toString()
+        if (generationConfig.length() > 0) body.put("generationConfig", generationConfig)
         val operation = if (streaming) "streamGenerateContent?alt=sse" else "generateContent"
         return Request(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:$operation"),
-            mapOf("x-goog-api-key" to key, "Content-Type" to "application/json"), body)
+            mapOf("x-goog-api-key" to key, "Content-Type" to "application/json"), body.toString())
     }
 
     private fun instruction(mode: DictationMode, glossary: String): String {
@@ -133,7 +140,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         execute(key, model, mode, audio, glossary, usage = null, onChunk = null)
 
     internal fun testConnection(key: String, model: String, mode: DictationMode, usage: GeminiUsageTracker) =
-        execute(key, model, mode, audio = null, glossary = "", usage = usage, onChunk = null)
+        execute(key, model, mode, audio = null, glossary = "", usage = usage, onChunk = null, diagnoseHttp = true)
 
     internal fun stream(
         key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
@@ -142,10 +149,12 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
 
     private fun execute(
         key: String, model: String, mode: DictationMode, audio: ByteArray?, glossary: String,
-        usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?
+        usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?, diagnoseHttp: Boolean = false
     ): String {
-        for (thinking in listOf(true, false)) {
-            val request = request(key, model, mode, audio, glossary, onChunk != null, thinking)
+        var thinking = audio != null && model !in modelsWithoutThinking
+        var temperature = !diagnoseHttp
+        while (true) {
+            val request = request(key, model, mode, audio, glossary, onChunk != null, thinking, temperature)
             var connection: HttpURLConnection? = null
             var counted: GeminiUsageTracker.RequestDay? = null
             var totalTokens: Long? = null
@@ -166,12 +175,20 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 connection.outputStream.use { it.write(payload) }
                 val status = connection.responseCode
                 if (status !in 200..299) {
-                    // Server errors may echo request data. Inspect only the fields needed here.
-                    val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-                        if (status == 400 || status == 429) readBody(reader, status) else ""
-                    }.orEmpty()
-                    if (status == 400 && thinking && rejectsThinkingConfig(body)) continue
+                    if (status == 400 && audio != null) {
+                        if (thinking) {
+                            modelsWithoutThinking.add(model)
+                            thinking = false
+                            continue
+                        }
+                        if (temperature) {
+                            temperature = false
+                            continue
+                        }
+                    }
+                    val body = if (diagnoseHttp || status == 429) readErrorBody(connection, status) else ""
                     if (status == 429) dailyLimit(body)?.let { usage?.learnDailyLimit(model, it) }
+                    if (diagnoseHttp) throw ConnectionError(status, errorDetail(body, key))
                     checkStatus(status)
                 }
                 return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -190,7 +207,25 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 counted?.let { day -> totalTokens?.let { usage?.recordTokens(model, day, it) } }
             }
         }
-        throw VoiceError.ApiError(400)
+    }
+
+    private fun readErrorBody(connection: HttpURLConnection, status: Int): String = try {
+        connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { readBody(it, status) }.orEmpty()
+    } catch (_: IOException) {
+        ""
+    } catch (_: VoiceError.ApiError) {
+        ""
+    }
+
+    private fun errorDetail(body: String, key: String): String {
+        val message = errorObject(body)?.optString("message").orEmpty()
+            .replace(key, "", ignoreCase = true)
+            .replace(URLEncoder.encode(key, "UTF-8"), "", ignoreCase = true)
+            .replace(Regex("[\\p{Cc}\\p{Cf}\\s]+"), " ").trim()
+        if (message.length <= 120) return message
+        val prefix = message.take(117)
+        val wordBreak = prefix.lastIndexOf(' ')
+        return (if (wordBreak >= 90) prefix.take(wordBreak) else prefix).trimEnd() + "..."
     }
 
     private fun readBody(reader: BufferedReader, status: Int): String = buildString {
@@ -218,11 +253,6 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             429 -> throw VoiceError.RateLimited
             !in 200..299 -> throw VoiceError.ApiError(status)
         }
-    }
-
-    private fun rejectsThinkingConfig(body: String): Boolean {
-        val message = errorObject(body)?.optString("message").orEmpty()
-        return THINKING_FIELD.containsMatchIn(message) && CONFIG_REJECTION.containsMatchIn(message)
     }
 
     internal fun dailyLimit(body: String): Int? {
@@ -268,8 +298,6 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
 
     private companion object {
         const val RESPONSE_LIMIT = 1_000_000
-        val THINKING_FIELD = Regex("thinking(?:[ _-]?(?:config|budget|level))?", RegexOption.IGNORE_CASE)
-        val CONFIG_REJECTION = Regex("unsupported|not supported|does not support|not allowed|not available|cannot|unknown|unrecognized|invalid|must", RegexOption.IGNORE_CASE)
         val DAILY_REQUESTS = Regex("requests?.{0,45}(?:per.?day|daily)|(?:per.?day|daily).{0,45}requests?|\\bRPD\\b", RegexOption.IGNORE_CASE)
         val OTHER_QUOTA = Regex("per.?minute|\\b(?:RPM|TPM|TPD)\\b|tokens?", RegexOption.IGNORE_CASE)
         val NUMERIC_LIMIT = Regex("\\blimit\\s*[:=]\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)

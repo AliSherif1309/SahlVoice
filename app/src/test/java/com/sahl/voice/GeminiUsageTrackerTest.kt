@@ -25,6 +25,42 @@ class GeminiUsageTrackerTest {
         assertEquals(GeminiUsageTracker.DailyUsage(1, 110, null), reopened.usage("custom"))
     }
 
+    @Test fun defaultLimitsExposeRemainingRequestsAndClampAtZero() {
+        val hydrogen = "gemini-4-hydrogen"
+        val flashLite = "gemini-3.5-flash-lite"
+
+        assertEquals(20, tracker.usage(hydrogen).dailyLimit)
+        assertEquals(1000, tracker.usage(flashLite).dailyLimit)
+        assertNull(tracker.usage("unknown").remainingRequests)
+        assertNull(tracker.usage("unknown").usedFraction)
+        repeat(15) { tracker.recordRequest(hydrogen) }
+        assertEquals(5L, tracker.usage(hydrogen).remainingRequests)
+        assertEquals(0.75, tracker.usage(hydrogen).usedFraction!!, 0.0)
+        repeat(6) { tracker.recordRequest(hydrogen) }
+        assertEquals(0L, tracker.usage(hydrogen).remainingRequests)
+        assertEquals(1.0, tracker.usage(hydrogen).usedFraction!!, 0.0)
+        assertEquals(1000L, tracker.usage(flashLite).remainingRequests)
+    }
+
+    @Test fun manualAndLearnedLimitsOverrideDefaultsAndPersistPerModel() {
+        val model = "gemini-3.5-flash-lite"
+        tracker.learnDailyLimit(model, 90)
+        tracker.setCustomDailyLimit(model, 50)
+        tracker.setCustomDailyLimit("custom", 40)
+        val reopened = GeminiUsageTracker(prefs) { now }
+        assertEquals(50, reopened.usage(model).dailyLimit)
+        assertEquals(40L, reopened.usage("custom").remainingRequests)
+
+        reopened.setCustomDailyLimit(model, null)
+        assertEquals(90, reopened.usage(model).dailyLimit)
+        reopened.setCustomDailyLimit(model, 50)
+        reopened.learnDailyLimit(model, 0)
+        assertEquals(0L, reopened.usage(model).remainingRequests)
+        assertEquals(1.0, reopened.usage(model).usedFraction!!, 0.0)
+        reopened.learnDailyLimit(model, 120)
+        assertEquals(120, reopened.usage(model).dailyLimit)
+    }
+
     @Test fun rollsOverAtPacificMidnightAndRetainsLearnedLimit() {
         val yesterday = tracker.recordRequest("flash")
         tracker.recordTokens("flash", yesterday, 300)

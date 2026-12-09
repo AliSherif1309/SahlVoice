@@ -122,35 +122,87 @@ class GeminiVoiceClientTest {
         assertTrue(connection.disconnected)
     }
 
-    @Test fun thinkingRejectionRetriesOnceAndTracksBothConnectionTestRequests() {
+    @Test fun lightweightConnectionTestOmitsThinkingAndTemperature() {
+        lateinit var connection: Connection
+        val transport = GeminiVoiceClient { Connection(it).also { c -> connection = c } }
+        val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
+        val model = "gemini-3.5-flash-lite"
+
+        assertEquals("OK", transport.testConnection("test-key", model, DictationMode.CHAT, usage))
+        assertNull(connection.config())
+        assertEquals(1L, usage.usage(model).requestsToday)
+    }
+
+    @Test fun streamingRetriesAny400AndRemembersThinkingRejectionForThatModel() {
         val attempts = mutableListOf<Connection>()
-        val rejected = """{"error":{"message":"Unknown name \"thinkingConfig\" at generation_config."}}"""
-        val successful = """{"candidates":[{"content":{"parts":[{"text":"OK"}]}}],"usageMetadata":{"totalTokenCount":13}}"""
+        val events = "data: $success"
         val transport = GeminiVoiceClient { url ->
-            (if (attempts.isEmpty()) Connection(url, 400, rejected) else Connection(url, 200, successful))
+            (if (attempts.isEmpty()) Connection(url, 400, "Bad request") else Connection(url, 200, events))
                 .also(attempts::add)
         }
         val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
-        assertEquals("OK", transport.testConnection("test-key", "custom", DictationMode.CHAT, usage))
-        assertEquals(GeminiUsageTracker.DailyUsage(2, 13, null), usage.usage("custom"))
-        assertEquals(2, attempts.size)
-        val configs = attempts.map { JSONObject(it.output.toString("UTF-8")).getJSONObject("generationConfig") }
-        assertTrue(configs.first().has("thinkingConfig"))
-        assertFalse(configs.last().has("thinkingConfig"))
-        assertTrue(attempts.all { it.url.path.endsWith(":generateContent") && it.disconnected })
+        fun stream(model: String) = transport.stream("test-key", model, DictationMode.CHAT, byteArrayOf(1), "", usage) {}
+
+        assertEquals("Hello world", stream("custom"))
+        assertEquals("Hello world", stream("custom"))
+        assertEquals("Hello world", stream("other"))
+        assertEquals(4, attempts.size)
+        assertEquals(listOf(true, false, false, true), attempts.map { it.config()?.has("thinkingConfig") })
+        assertTrue(attempts.all { it.config()?.has("temperature") == true && it.disconnected })
+        assertEquals(3L, usage.usage("custom").requestsToday)
     }
 
-    @Test fun unrelated400DoesNotRetryAndRepeatedThinkingRejectionStopsAfterOneRetry() {
-        listOf("Audio is invalid" to 1, "Thinking budget is not supported" to 2).forEach { (message, expected) ->
-            var attempts = 0
-            val transport = GeminiVoiceClient {
-                attempts++
-                Connection(it, 400, JSONObject().put("error", JSONObject().put("message", message)).toString())
+    @Test fun audioRemovesTemperatureAfterSecond400AndStopsAfterFinalAttempt() {
+        listOf(200, 400).forEach { finalStatus ->
+            val attempts = mutableListOf<Connection>()
+            val transport = GeminiVoiceClient { url ->
+                val status = if (attempts.size < 2) 400 else finalStatus
+                Connection(url, status).also(attempts::add)
             }
-            fails<VoiceError.ApiError> { transport.generate("key", "custom", DictationMode.CHAT) }
-            assertEquals(expected, attempts)
+            val generate = { transport.generate("test-key", "custom", DictationMode.CHAT, byteArrayOf(1)) }
+            if (finalStatus == 200) assertEquals("OK", generate()) else fails<VoiceError.ApiError> { generate() }
+            assertEquals(3, attempts.size)
+            assertTrue(attempts[0].config()!!.has("thinkingConfig"))
+            assertTrue(attempts[1].config()!!.has("temperature"))
+            assertFalse(attempts[1].config()!!.has("thinkingConfig"))
+            assertNull(attempts[2].config())
         }
     }
+
+    @Test fun connectionErrorsKeepStatusAndSafeServerTextWithoutRetrying() {
+        val key = "test-key"
+        val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
+        listOf(400, 403, 404, 429, 503).forEach { status ->
+            var attempts = 0
+            val body = JSONObject().put("error", JSONObject().put("message",
+                "Model is unavailable. $key\nTemporary server detail. ".repeat(8))).toString()
+            val transport = GeminiVoiceClient { url ->
+                attempts++
+                Connection(url, status, body)
+            }
+            val error = assertThrows(GeminiVoiceClient.ConnectionError::class.java) {
+                transport.testConnection(key, "custom", DictationMode.CHAT, usage)
+            }
+            assertEquals(status, error.status)
+            assertTrue(error.message!!.startsWith("HTTP $status: Model is unavailable."))
+            assertFalse(error.detail.contains(key))
+            assertFalse(error.detail.contains('\n'))
+            assertTrue(error.detail.length <= 120)
+            assertTrue(error.detail.endsWith("..."))
+            assertEquals(1, attempts)
+        }
+    }
+
+    @Test fun connectionErrorWithNonJsonBodyDisplaysOnlyTheStatus() {
+        val transport = GeminiVoiceClient { Connection(it, 502, "<html>test-key</html>") }
+        val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
+        val error = assertThrows(GeminiVoiceClient.ConnectionError::class.java) {
+            transport.testConnection("test-key", "custom", DictationMode.CHAT, usage)
+        }
+        assertEquals("HTTP 502", error.message)
+    }
+
+    private fun Connection.config() = JSONObject(output.toString("UTF-8")).optJSONObject("generationConfig")
 
     @Test fun recordsDailyQuotaOn429AndIgnoresMinuteAndTokenCaps() {
         val body = """
@@ -162,7 +214,11 @@ class GeminiVoiceClientTest {
         """.trimIndent()
         val transport = GeminiVoiceClient { Connection(it, 429, body) }
         val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
-        fails<VoiceError.RateLimited> { transport.testConnection("key", "flash", DictationMode.CHAT, usage) }
+        usage.setCustomDailyLimit("flash", 90)
+        val error = assertThrows(GeminiVoiceClient.ConnectionError::class.java) {
+            transport.testConnection("key", "flash", DictationMode.CHAT, usage)
+        }
+        assertEquals("HTTP 429: Quota exceeded", error.message)
         assertEquals(GeminiUsageTracker.DailyUsage(1, 0, 20), usage.usage("flash"))
         assertEquals(32, client.dailyLimit("""{"error":{"message":"Daily requests exceeded, limit: 32"}}"""))
         assertEquals(40, client.dailyLimit("""{"error":{"quotaValue":"40"}}"""))

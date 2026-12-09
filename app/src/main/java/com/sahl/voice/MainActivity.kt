@@ -12,6 +12,7 @@ import android.icu.text.CompactDecimalFormat
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
     private val geminiUsage by lazy { GeminiUsageTracker(this) }
     private lateinit var usageModel: TextView
+    private lateinit var usageStatus: TextView
+    private lateinit var usageProgress: ProgressBar
     private lateinit var usageRequests: TextView
     private lateinit var usageTokens: TextView
     private lateinit var usageCountdown: TextView
@@ -116,14 +119,21 @@ class MainActivity : Activity() {
                 } else show(R.string.invalid_model)
             })
             test = SahlUi.button(this, getString(R.string.test_connection)) {
-                test.isEnabled = false; show(R.string.transcribing)
+                test.isEnabled = false; show(R.string.testing_connection)
                 val model = prefs.model
                 executor.execute {
                     val response = runCatching { GeminiVoiceClient().testConnection(prefs.apiKey(), model, prefs.mode, geminiUsage) }
                     runOnUiThread { if (!isDestroyed) {
                         test.isEnabled = true
                         refreshGeminiUsage()
-                        show(response.exceptionOrNull()?.let(SahlUi::error) ?: R.string.connection_ok)
+                        val error = response.exceptionOrNull()
+                        if (error is GeminiVoiceClient.ConnectionError) {
+                            val status = error.status.toString()
+                            show(if (error.detail.isEmpty()) getString(R.string.gemini_http_failure, status)
+                                else getString(R.string.gemini_http_failure_detail, status, error.detail))
+                        } else {
+                            show(error?.let(SahlUi::error) ?: R.string.connection_ok)
+                        }
                     } }
                 }
             }; box.addView(test)
@@ -165,23 +175,63 @@ class MainActivity : Activity() {
         SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
 
     private fun geminiUsageCard(box: LinearLayout) {
-        usageModel = SahlUi.text(this, "", 18f).apply { textDirection = View.TEXT_DIRECTION_LTR }
-        usageRequests = SahlUi.text(this, "")
-        usageTokens = SahlUi.text(this, "")
-        usageCountdown = SahlUi.text(this, "")
-        listOf(usageModel, usageRequests, usageTokens, usageCountdown).forEach { box.addView(it) }
-        box.addView(SahlUi.text(this, getString(R.string.gemini_usage_local), 14f))
-        box.addView(SahlUi.button(this, getString(R.string.reset_counter)) {
+        val gap = SahlUi.dp(this, 8)
+        usageModel = SahlUi.text(this, "", 16f).apply { textDirection = View.TEXT_DIRECTION_LTR }
+        usageStatus = SahlUi.text(this, "", 14f).apply {
+            gravity = Gravity.CENTER
+            setPadding(gap, gap / 2, gap, gap / 2)
+        }
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(usageModel, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(usageStatus, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
+        }
+        box.addView(header)
+        usageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressBackgroundTintList = ColorStateList.valueOf(
+                if (SahlUi.dark(this@MainActivity)) 0xFF345048.toInt() else 0xFFDDE9E4.toInt()
+            )
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        box.addView(usageProgress, LinearLayout.LayoutParams(-1, SahlUi.dp(this, 8)).apply {
+            topMargin = gap
+            bottomMargin = gap
+        })
+        usageRequests = SahlUi.text(this, "", 14f)
+        usageTokens = SahlUi.text(this, "", 14f)
+        usageCountdown = SahlUi.text(this, "", 14f)
+        val metadata = LinearLayout(this).apply {
+            listOf(usageRequests, usageTokens, usageCountdown).forEach { label ->
+                addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap / 2 })
+            }
+        }
+        box.addView(metadata)
+        box.addView(SahlUi.text(this, getString(R.string.gemini_usage_local), 13f))
+
+        val actions = LinearLayout(this)
+        fun action(label: Int, click: () -> Unit) {
+            val button = SahlUi.button(this, getString(label), click).apply {
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(gap / 2, paddingTop, gap / 2, paddingBottom)
+                textSize = 14f
+            }
+            actions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = gap / 2 })
+        }
+        action(R.string.gemini_edit_limit) { editGeminiLimit(prefs.model) }
+        action(R.string.reset_counter) {
             geminiUsage.reset(prefs.model)
             refreshGeminiUsage()
-        }, LinearLayout.LayoutParams(-2, -2))
-        box.addView(SahlUi.button(this, getString(R.string.ai_studio_limits)) {
+        }
+        action(R.string.ai_studio_limits) {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/rate-limit")))
             } catch (_: ActivityNotFoundException) {
                 show(R.string.browser_unavailable)
             }
-        }, LinearLayout.LayoutParams(-2, -2))
+        }
+        box.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
     }
 
     private fun refreshGeminiUsage(): Long {
@@ -191,10 +241,27 @@ class MainActivity : Activity() {
         val numbers = NumberFormat.getIntegerInstance(locale)
         usageModel.text = model
         val requests = numbers.format(stats.requestsToday)
-        val requestCount = stats.learnedDailyLimit?.let {
+        val requestCount = stats.dailyLimit?.let {
             getString(R.string.gemini_usage_fraction, requests, numbers.format(it))
         } ?: requests
         usageRequests.text = getString(R.string.gemini_requests_today, requestCount)
+        val fraction = stats.usedFraction
+        val left = stats.remainingRequests
+        usageStatus.visibility = if (left == null) View.GONE else View.VISIBLE
+        usageProgress.visibility = if (fraction == null) View.GONE else View.VISIBLE
+        if (left != null && fraction != null) {
+            val accent = when {
+                fraction >= 0.95 -> 0xFFE87770.toInt()
+                fraction >= 0.75 -> SahlUi.GOLD
+                else -> SahlUi.EMERALD
+            }
+            usageStatus.text = if (left == 0L) getString(R.string.gemini_limit_reached)
+                else getString(R.string.gemini_requests_left, numbers.format(left))
+            usageStatus.setTextColor(0xFF102019.toInt())
+            usageStatus.background = SahlUi.shape(accent, 1000f)
+            usageProgress.progressTintList = ColorStateList.valueOf(accent)
+            usageProgress.progress = (fraction * usageProgress.max).toInt()
+        }
         val tokens = if (stats.tokensToday < 1_000) numbers.format(stats.tokensToday) else {
             CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT).apply {
                 maximumFractionDigits = 1
@@ -205,6 +272,46 @@ class MainActivity : Activity() {
         val minutes = (remaining + 59_999) / 60_000
         usageCountdown.text = getString(R.string.gemini_reset_countdown, numbers.format(minutes / 60), numbers.format(minutes % 60))
         return remaining
+    }
+
+    private fun editGeminiLimit(model: String) {
+        val dialog = Dialog(this)
+        val sheet = SahlUi.column(this).apply { background = cardBackground() }
+        sheet.addView(SahlUi.text(this, getString(R.string.gemini_edit_limit), 20f))
+        sheet.addView(SahlUi.text(this, model, 14f).apply { textDirection = View.TEXT_DIRECTION_LTR })
+        val input = EditText(this).apply {
+            hint = getString(R.string.gemini_daily_limit_hint)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setText(geminiUsage.usage(model).dailyLimit?.toString().orEmpty())
+            setTextColor(SahlUi.ink(this@MainActivity))
+            selectAll()
+        }
+        sheet.addView(input)
+        sheet.addView(SahlUi.button(this, getString(R.string.save)) {
+            val limit = input.text.toString().toIntOrNull()
+            if (limit == null || limit < 0) {
+                input.error = getString(R.string.gemini_invalid_limit)
+            } else {
+                geminiUsage.setCustomDailyLimit(model, limit)
+                refreshGeminiUsage()
+                dialog.dismiss()
+            }
+        })
+        sheet.addView(SahlUi.button(this, getString(R.string.gemini_automatic_limit)) {
+            geminiUsage.setCustomDailyLimit(model, null)
+            refreshGeminiUsage()
+            dialog.dismiss()
+        })
+        sheet.addView(SahlUi.button(this, getString(R.string.cancel)) { dialog.dismiss() })
+        dialog.setContentView(sheet)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(-1, -2)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
     }
 
     private fun keyInput(label: Int) = EditText(this).apply {
@@ -353,9 +460,11 @@ class MainActivity : Activity() {
         box.addView(group)
     }
     private fun secureAction(block: () -> Unit) { try { block() } catch (_: Exception) { show(R.string.storage_error) } }
-    private fun show(id: Int) {
-        result.setText(id)
-        Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
+    private fun show(id: Int) = show(getString(id))
+
+    private fun show(message: String) {
+        result.text = message
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
     private fun refreshKeyStatus() {
         keyStatus.setText(runCatching { if (prefs.apiKey().isBlank()) R.string.key_missing else R.string.key_present }.getOrDefault(R.string.storage_error))
