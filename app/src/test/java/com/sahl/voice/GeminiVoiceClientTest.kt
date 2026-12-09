@@ -27,13 +27,30 @@ class GeminiVoiceClientTest {
             assertArrayEquals(audio,Base64.getDecoder().decode(inline.getString("data")))
             assertEquals(mode.instruction(),root.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text"))
             val config = root.getJSONObject("generationConfig")
-            assertEquals(0.2, config.getDouble("temperature"), 0.0001)
+            assertEquals(0.0, config.getDouble("temperature"), 0.0)
             assertEquals(0, config.getJSONObject("thinkingConfig").getInt("thinkingBudget"))
             assertEquals("secret",request.headers["x-goog-api-key"])
             assertEquals("application/json",request.headers["Content-Type"])
             assertNull(request.url.query); assertFalse(request.url.toString().contains("secret"))
         }
     }
+    @Test fun chatAudioPromptPreservesSpokenWordsAndCodeSwitching() {
+        val request = client.request(
+            "key", "gemini-3.5-flash-lite", DictationMode.CHAT, byteArrayOf(1), streaming = true
+        )
+        val prompt = JSONObject(request.body).getJSONObject("system_instruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+
+        assertTrue(prompt.contains("Faithfully transcribe the exact spoken words"))
+        assertTrue(prompt.contains("Egyptian Arabic, other Arabic, or English"))
+        assertTrue(prompt.contains("Arabic-English code-switching"))
+        assertTrue(prompt.contains(
+            "Never replace a spoken word, proper noun, or kinship term with a more common word, idiom, or phrase."
+        ))
+        assertTrue(prompt.contains("Preserve the original meaning and spoken terms"))
+        assertTrue(prompt.contains("Output ONLY the final transcript. No quotes, markdown, commentary or preamble."))
+    }
+
     @Test fun glossaryIsAppendedAsSpellingPreferencesOnlyForAudio() {
         fun instruction(audio: ByteArray?) = JSONObject(
             client.request("key", "model", DictationMode.CHAT, audio, " LIAISON XL،\nsahl, LIAISON XL ").body
@@ -163,7 +180,7 @@ class GeminiVoiceClientTest {
             if (finalStatus == 200) assertEquals("OK", generate()) else fails<VoiceError.ApiError> { generate() }
             assertEquals(3, attempts.size)
             assertTrue(attempts[0].config()!!.has("thinkingConfig"))
-            assertTrue(attempts[1].config()!!.has("temperature"))
+            assertEquals(0.0, attempts[1].config()!!.getDouble("temperature"), 0.0)
             assertFalse(attempts[1].config()!!.has("thinkingConfig"))
             assertNull(attempts[2].config())
         }

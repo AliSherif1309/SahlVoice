@@ -13,17 +13,35 @@ class AudioRecorderHelper(private val context: Context) {
         cancel()
         val output = File.createTempFile("dictation-", ".m4a", context.cacheDir)
         file = output
-        val next = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
-        recorder = next
+        fun newRecorder(): MediaRecorder {
+            val next = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+            recorder = next
+            return next
+        }
         try {
+            val speechRecorder = newRecorder()
+            val next = try {
+                speechRecorder.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                speechRecorder
+            } catch (_: Exception) {
+                recorder = null
+                speechRecorder.release()
+                newRecorder().apply { setAudioSource(MediaRecorder.AudioSource.MIC) }
+            }
             next.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(16_000); setAudioChannels(1); setAudioEncodingBitRate(20_000)
-                setOutputFile(output.absolutePath); prepare(); start()
+                setAudioSamplingRate(24_000)
+                setAudioChannels(1)
+                setAudioEncodingBitRate(32_000)
+                setOutputFile(output.absolutePath)
+                prepare()
+                start()
             }
-        } catch (e: Exception) { cancel(); throw e }
+        } catch (e: Exception) {
+            cancel()
+            throw e
+        }
         return output
     }
     fun amplitude(): Int = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
