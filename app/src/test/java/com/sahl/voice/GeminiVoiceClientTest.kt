@@ -35,6 +35,7 @@ class GeminiVoiceClientTest {
     @Test fun modelCannotInjectUrlOrQuery() {
         listOf("bad?key=x","../other","bad/model", "").forEach { model -> fails<VoiceError.ApiError> { client.request("secret",model,DictationMode.CHAT) } }
         fails<VoiceError.MissingApiKey> { client.request(" ","model",DictationMode.CHAT) }
+        fails<VoiceError.Unauthorized> { client.request("bad\r\nheader","model",DictationMode.CHAT) }
     }
     @Test fun responseJoinsPartsAndExcludesThoughts() {
         assertEquals("Hello world",client.extract(200,success))

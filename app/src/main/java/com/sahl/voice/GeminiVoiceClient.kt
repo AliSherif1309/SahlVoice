@@ -20,12 +20,13 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     data class Request(val url: URL, val headers: Map<String, String>, val body: String)
     fun request(key: String, model: String, mode: DictationMode, audio: ByteArray? = null): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
+        if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
         if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw VoiceError.ApiError(400)
         val parts = JSONArray()
         if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
             .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
         parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
-        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", mode.instruction()))))
+        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else mode.instruction()))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("generationConfig", JSONObject().put("temperature", 0.2)).toString()
         return Request(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"),
