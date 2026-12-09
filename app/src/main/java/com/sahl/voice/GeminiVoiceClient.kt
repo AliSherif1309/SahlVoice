@@ -44,7 +44,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
         parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
         val generationConfig = JSONObject()
-        if (temperature) generationConfig.put("temperature", 0.2)
+        if (temperature) generationConfig.put("temperature", 0.0)
         if (audio != null && thinkingConfig) generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else instruction(mode, glossary)))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
