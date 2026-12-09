@@ -21,7 +21,8 @@ internal class VoiceEngineRouter(
         hasGroqKey: Boolean,
         mode: DictationMode,
         audio: ByteArray,
-        hasGeminiKey: Boolean = true
+        hasGeminiKey: Boolean = true,
+        hasCommittedGeminiText: () -> Boolean = { false }
     ): VoiceTranscript {
         fun transcribeWithGroq() = VoiceTranscript(groq(mode, audio), VoiceProvider.GROQ)
         if (providerMode == ProviderMode.GROQ_ONLY) return transcribeWithGroq()
@@ -32,7 +33,7 @@ internal class VoiceEngineRouter(
         } catch (error: VoiceError) {
             val retryable = error == VoiceError.RateLimited || error == VoiceError.NetworkError ||
                 error is VoiceError.ApiError && error.status in 500..599
-            if (!fallbackAvailable || !retryable || Thread.currentThread().isInterrupted) throw error
+            if (!fallbackAvailable || !retryable || hasCommittedGeminiText() || Thread.currentThread().isInterrupted) throw error
             return transcribeWithGroq()
         }
     }

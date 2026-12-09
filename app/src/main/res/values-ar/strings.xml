@@ -84,4 +84,14 @@
     <string name="clear_dictations_confirmation">هل تريد حذف جميع الإملاءات المحفوظة من هذا الجهاز؟</string>
     <string name="history_error">تعذّر الوصول إلى سجل الإملاءات.</string>
     <string name="transcribed_by">تم تحويل الصوت بواسطة %1$s</string>
+    <string name="gemini_usage">استخدام Gemini</string>
+    <string name="gemini_requests_today">الطلبات اليوم: %1$s</string>
+    <string name="gemini_tokens_today">الرموز اليوم: %1$s</string>
+    <string name="gemini_usage_fraction">%1$s / %2$s</string>
+    <string name="gemini_reset_countdown">إعادة التعيين بعد %1$s ساعة و%2$s دقيقة</string>
+    <string name="gemini_usage_local">يحسب طلبات Gemini من هذا التطبيق. تُصفّر العدادات عند منتصف الليل بتوقيت المحيط الهادئ.</string>
+    <string name="reset_counter">تصفير العداد</string>
+    <string name="ai_studio_limits">فتح حدود الاستخدام في AI Studio</string>
+    <string name="browser_unavailable">ثبّت متصفحًا لفتح AI Studio.</string>
+    <string name="partial_transcript">توقف الإملاء. النص الذي أُدرج ما زال في الحقل.</string>
 </resources>

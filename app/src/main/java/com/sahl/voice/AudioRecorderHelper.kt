@@ -20,7 +20,7 @@ class AudioRecorderHelper(private val context: Context) {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(16_000); setAudioChannels(1); setAudioEncodingBitRate(32_000)
+                setAudioSamplingRate(16_000); setAudioChannels(1); setAudioEncodingBitRate(20_000)
                 setOutputFile(output.absolutePath); prepare(); start()
             }
         } catch (e: Exception) { cancel(); throw e }

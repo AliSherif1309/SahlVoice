@@ -1,7 +1,9 @@
 package com.sahl.voice
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,7 +20,16 @@ sealed class VoiceError : Exception() {
 
 class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     data class Request(val url: URL, val headers: Map<String, String>, val body: String)
-    fun request(key: String, model: String, mode: DictationMode, audio: ByteArray? = null, glossary: String = ""): Request {
+
+    fun request(
+        key: String,
+        model: String,
+        mode: DictationMode,
+        audio: ByteArray? = null,
+        glossary: String = "",
+        streaming: Boolean = false,
+        thinkingConfig: Boolean = true
+    ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
         if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw VoiceError.ApiError(400)
@@ -26,12 +37,16 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
             .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
         parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
+        val generationConfig = JSONObject().put("temperature", 0.2)
+        if (thinkingConfig) generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else instruction(mode, glossary)))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            .put("generationConfig", JSONObject().put("temperature", 0.2)).toString()
-        return Request(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"),
+            .put("generationConfig", generationConfig).toString()
+        val operation = if (streaming) "streamGenerateContent?alt=sse" else "generateContent"
+        return Request(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:$operation"),
             mapOf("x-goog-api-key" to key, "Content-Type" to "application/json"), body)
     }
+
     private fun instruction(mode: DictationMode, glossary: String): String {
         val terms = GlossaryHints.normalize(glossary)
         return if (terms.isEmpty()) mode.instruction() else
@@ -39,49 +54,224 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     }
 
     fun extract(status: Int, body: String): String {
+        checkStatus(status)
+        return extractTranscript(parseJson(body))
+    }
+
+    private fun extractTranscript(root: JSONObject): String {
+        val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: throw VoiceError.EmptyTranscript
+        checkFinish(candidate)
+        return candidateText(candidate).trim().ifEmpty { throw VoiceError.EmptyTranscript }
+    }
+
+    private fun candidateText(candidate: JSONObject): String {
+        val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+        return buildString {
+            for (index in 0 until parts.length()) {
+                val part = parts.optJSONObject(index) ?: continue
+                if (!part.optBoolean("thought", false)) append(part.optString("text"))
+            }
+        }
+    }
+
+    private fun checkFinish(candidate: JSONObject): Boolean {
+        val reason = candidate.optString("finishReason")
+        if (reason.isNotEmpty() && reason != "STOP") throw VoiceError.ApiError(200)
+        return reason == "STOP"
+    }
+
+    internal fun readStream(
+        reader: BufferedReader,
+        onChunk: (String) -> Unit,
+        onUsage: (Long) -> Unit
+    ): String {
+        val transcript = StringBuilder()
+        val event = StringBuilder()
+        var finished = false
+        fun dispatch() {
+            if (event.isEmpty()) return
+            val data = event.toString()
+            event.clear()
+            if (data == "[DONE]") {
+                finished = true
+                return
+            }
+            val root = parseJson(data)
+            root.optJSONObject("error")?.let { error ->
+                val code = error.optInt("code", 200)
+                checkStatus(code)
+                throw VoiceError.ApiError(code)
+            }
+            root.totalTokens()?.let(onUsage)
+            val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return
+            if (checkFinish(candidate)) finished = true
+            val raw = candidateText(candidate)
+            val delta = if (transcript.isEmpty()) raw.trimStart() else raw
+            if (delta.isEmpty()) return
+            if (transcript.length + delta.length > RESPONSE_LIMIT) throw VoiceError.ApiError(200)
+            onChunk(delta)
+            transcript.append(delta)
+        }
+
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw VoiceError.NetworkError
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) {
+                dispatch()
+            } else if (line.startsWith("data:")) {
+                if (event.length + line.length > RESPONSE_LIMIT) throw VoiceError.ApiError(200)
+                if (event.isNotEmpty()) event.append('\n')
+                event.append(line.removePrefix("data:").removePrefix(" "))
+            }
+        }
+        dispatch()
+        if (!finished) throw VoiceError.NetworkError
+        return transcript.toString().trimEnd().ifEmpty { throw VoiceError.EmptyTranscript }
+    }
+
+    fun generate(key: String, model: String, mode: DictationMode, audio: ByteArray? = null, glossary: String = ""): String =
+        execute(key, model, mode, audio, glossary, usage = null, onChunk = null)
+
+    internal fun testConnection(key: String, model: String, mode: DictationMode, usage: GeminiUsageTracker) =
+        execute(key, model, mode, audio = null, glossary = "", usage = usage, onChunk = null)
+
+    internal fun stream(
+        key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
+        usage: GeminiUsageTracker, onChunk: (String) -> Unit
+    ) = execute(key, model, mode, audio, glossary, usage, onChunk)
+
+    private fun execute(
+        key: String, model: String, mode: DictationMode, audio: ByteArray?, glossary: String,
+        usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?
+    ): String {
+        for (thinking in listOf(true, false)) {
+            val request = request(key, model, mode, audio, glossary, onChunk != null, thinking)
+            var connection: HttpURLConnection? = null
+            var counted: GeminiUsageTracker.RequestDay? = null
+            var totalTokens: Long? = null
+            try {
+                if (Thread.currentThread().isInterrupted) throw VoiceError.NetworkError
+                counted = usage?.recordRequest(model)
+                connection = open(request.url)
+                connection.apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = false
+                    doOutput = true
+                    request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
+                }
+                val payload = request.body.toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(payload.size)
+                connection.outputStream.use { it.write(payload) }
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    // Server errors may echo request data. Inspect only the fields needed here.
+                    val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                        if (status == 400 || status == 429) readBody(reader, status) else ""
+                    }.orEmpty()
+                    if (status == 400 && thinking && rejectsThinkingConfig(body)) continue
+                    if (status == 429) dailyLimit(body)?.let { usage?.learnDailyLimit(model, it) }
+                    checkStatus(status)
+                }
+                return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    if (onChunk != null) {
+                        readStream(reader, onChunk) { totalTokens = it }
+                    } else {
+                        val root = parseJson(readBody(reader, status))
+                        totalTokens = root.totalTokens()
+                        extractTranscript(root)
+                    }
+                }
+            } catch (_: IOException) {
+                throw VoiceError.NetworkError
+            } finally {
+                connection?.disconnect()
+                counted?.let { day -> totalTokens?.let { usage?.recordTokens(model, day, it) } }
+            }
+        }
+        throw VoiceError.ApiError(400)
+    }
+
+    private fun readBody(reader: BufferedReader, status: Int): String = buildString {
+        val buffer = CharArray(4_096)
+        while (true) {
+            val count = reader.read(buffer)
+            if (count < 0) break
+            if (length + count > RESPONSE_LIMIT) throw VoiceError.ApiError(status)
+            append(buffer, 0, count)
+        }
+    }
+
+    private fun JSONObject.totalTokens() = optJSONObject("usageMetadata")?.optLong("totalTokenCount", -1)
+        ?.takeIf { it >= 0 }
+
+    private fun parseJson(body: String): JSONObject = try {
+        JSONObject(body)
+    } catch (_: JSONException) {
+        throw VoiceError.ApiError(200)
+    }
+
+    private fun checkStatus(status: Int) {
         when (status) {
             401, 403 -> throw VoiceError.Unauthorized
             429 -> throw VoiceError.RateLimited
+            !in 200..299 -> throw VoiceError.ApiError(status)
         }
-        if (status !in 200..299) throw VoiceError.ApiError(status)
-        try {
-            val root = JSONObject(body)
-            val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: throw VoiceError.EmptyTranscript
-            val finish = candidate.optString("finishReason")
-            if (finish.isNotEmpty() && finish != "STOP") throw VoiceError.ApiError(200)
-            val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: throw VoiceError.EmptyTranscript
-            val result = (0 until parts.length()).mapNotNull { index ->
-                parts.optJSONObject(index)?.takeUnless { it.optBoolean("thought", false) }?.optString("text")?.takeIf { it.isNotBlank() }
-            }.joinToString("").trim()
-            if (result.isEmpty()) throw VoiceError.EmptyTranscript
-            return result
-        } catch (e: VoiceError) { throw e }
-        catch (_: org.json.JSONException) { throw VoiceError.ApiError(200) }
     }
-    fun generate(key: String, model: String, mode: DictationMode, audio: ByteArray? = null, glossary: String = ""): String {
-        val request = request(key, model, mode, audio, glossary)
-        var connection: HttpURLConnection? = null
-        try {
-            connection = open(request.url)
-            connection.apply {
-                requestMethod = "POST"; connectTimeout = 15_000; readTimeout = 30_000
-                instanceFollowRedirects = false; doOutput = true
-                request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
+
+    private fun rejectsThinkingConfig(body: String): Boolean {
+        val message = errorObject(body)?.optString("message").orEmpty()
+        return THINKING_FIELD.containsMatchIn(message) && CONFIG_REJECTION.containsMatchIn(message)
+    }
+
+    internal fun dailyLimit(body: String): Int? {
+        val error = errorObject(body) ?: return null
+        val details = error.optJSONArray("details")
+        var unclassifiedLimit: Int? = null
+        var hasDailyQuota = false
+        var hasOtherQuota = false
+        for (index in 0 until (details?.length() ?: 0)) {
+            val violations = details?.optJSONObject(index)?.optJSONArray("violations") ?: continue
+            for (entry in 0 until violations.length()) {
+                val violation = violations.optJSONObject(entry) ?: continue
+                val quota = listOf("quotaId", "quotaMetric", "description").joinToString(" ") { violation.optString(it) }.trim()
+                val value = violation.limit()
+                when {
+                    DAILY_REQUESTS.containsMatchIn(quota) -> {
+                        if (value != null) return value
+                        hasDailyQuota = true
+                    }
+                    quota.isEmpty() -> unclassifiedLimit = unclassifiedLimit ?: value
+                    else -> hasOtherQuota = true
+                }
             }
-            connection.outputStream.use { it.write(request.body.toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            // Never expose server error bodies: they can echo request data.
-            val body = if (status in 200..299) stream?.bufferedReader()?.use { reader ->
-                val buffer = CharArray(4096); val output = StringBuilder()
-                while (true) { val n = reader.read(buffer); if (n < 0) break
-                    if (output.length + n > 1_000_000) throw VoiceError.ApiError(status)
-                    output.append(buffer, 0, n)
-                }; output.toString()
-            }.orEmpty() else { stream?.close(); "" }
-            return extract(status, body)
-        } catch (e: VoiceError) { throw e }
-        catch (_: IOException) { throw VoiceError.NetworkError }
-        finally { connection?.disconnect() }
+        }
+        val message = error.optString("message")
+        val messageLimit = NUMERIC_LIMIT.find(message)?.groupValues?.get(1)?.toIntOrNull()
+        if (DAILY_REQUESTS.containsMatchIn(message)) return messageLimit ?: error.limit() ?: unclassifiedLimit
+        if (hasOtherQuota || OTHER_QUOTA.containsMatchIn(message)) {
+            return if (hasDailyQuota && !hasOtherQuota) error.limit() else null
+        }
+        return error.limit() ?: unclassifiedLimit ?: messageLimit
+    }
+
+    private fun JSONObject.limit() = (optString("quotaValue").ifEmpty { optString("limit") })
+        .toIntOrNull()?.takeIf { it >= 0 }
+
+    private fun errorObject(body: String): JSONObject? = try {
+        val root = JSONObject(body)
+        root.optJSONObject("error") ?: root
+    } catch (_: JSONException) {
+        null
+    }
+
+    private companion object {
+        const val RESPONSE_LIMIT = 1_000_000
+        val THINKING_FIELD = Regex("thinking(?:[ _-]?(?:config|budget|level))?", RegexOption.IGNORE_CASE)
+        val CONFIG_REJECTION = Regex("unsupported|not supported|does not support|not allowed|not available|cannot|unknown|unrecognized|invalid|must", RegexOption.IGNORE_CASE)
+        val DAILY_REQUESTS = Regex("requests?.{0,45}(?:per.?day|daily)|(?:per.?day|daily).{0,45}requests?|\\bRPD\\b", RegexOption.IGNORE_CASE)
+        val OTHER_QUOTA = Regex("per.?minute|\\b(?:RPM|TPM|TPD)\\b|tokens?", RegexOption.IGNORE_CASE)
+        val NUMERIC_LIMIT = Regex("\\blimit\\s*[:=]\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
     }
 }
