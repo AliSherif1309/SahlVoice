@@ -25,6 +25,8 @@ class SahlVoiceImeService : InputMethodService() {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val recorder by lazy { AudioRecorderHelper(this) }
+    private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
+    private var pendingTranscript: VoiceTranscript? = null
     private lateinit var prefs: SecurePrefs
     private lateinit var ui: Context
     private lateinit var stage: ImageButton
@@ -40,7 +42,7 @@ class SahlVoiceImeService : InputMethodService() {
     private var awaitingSend = false
     private var cached: File? = null
     private var started = 0L
-    private var generation = 0
+    @Volatile private var generation = 0
     private var job: Future<*>? = null
     private var blocked = false
     private var deleting = false
@@ -141,9 +143,9 @@ class SahlVoiceImeService : InputMethodService() {
         stage.contentDescription = getStringFromUi(if (recording) R.string.send else R.string.record)
         stage.imageTintList = android.content.res.ColorStateList.valueOf(if (recording) 0xFF142A23.toInt() else SahlUi.ink(ui))
         stage.background = SahlUi.shape(if (recording) SahlUi.GOLD else SahlUi.EMERALD,1000f)
-        cancel.visibility = if (recording || cached != null || busy) View.VISIBLE else View.GONE
+        cancel.visibility = if (recording || cached != null || pendingTranscript != null || busy) View.VISIBLE else View.GONE
         retry.setText(if (awaitingSend) R.string.send_recording else R.string.retry)
-        retry.visibility = if (!recording && !busy && cached != null && !blocked) View.VISIBLE else View.GONE
+        retry.visibility = if (!recording && !busy && (cached != null || pendingTranscript != null) && !blocked) View.VISIBLE else View.GONE
         level.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         if (!recording) timer.text = ""
         updateModes()
@@ -153,7 +155,7 @@ class SahlVoiceImeService : InputMethodService() {
         if (blocked) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { render(R.string.permission_needed); openSetup(); return }
         try {
-            if (prefs.apiKey().isBlank()) { render(R.string.missing_key); openSetup(); return }
+            if (!prefs.hasDictationKey()) { render(R.string.missing_key); openSetup(); return }
         } catch (_: Exception) { render(R.string.storage_error); openSetup(); return }
         resetSession()
         try { recorder.start(); recording = true; started = SystemClock.elapsedRealtime(); render(R.string.listening); handler.post(tick) }
@@ -167,26 +169,55 @@ class SahlVoiceImeService : InputMethodService() {
     }
     private fun sendCached() {
         if (busy || blocked) return
-        val file = cached ?: return
         val connection = currentInputConnection ?: run { render(R.string.commit_error); return }
+        pendingTranscript?.let { insertTranscript(connection, it); return }
+        val file = cached ?: return
         val token = ++generation
         val selectedMode = mode
-        val model = prefs.model
+        val providerMode = prefs.providerMode
+        val geminiModel = prefs.model
+        val groqModel = prefs.groqModel
+        val glossary = prefs.glossary
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
         job = executor.submit {
-            val response = runCatching { GeminiVoiceClient().generate(prefs.apiKey(),model,selectedMode,audio) }
+            val response = runCatching {
+                val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
+                val router = VoiceEngineRouter(
+                    gemini = { mode, bytes -> GeminiVoiceClient().generate(geminiKey, geminiModel, mode, bytes, glossary) },
+                    groq = { mode, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary) }
+                )
+                router.transcribe(providerMode, prefs.hasGroqKey(), selectedMode, audio, geminiKey.isNotBlank())
+            }
+            if (token != generation || Thread.currentThread().isInterrupted) return@submit
+            val historyFailed = response.getOrNull()?.let { transcript ->
+                prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
+            } ?: false
             handler.post {
                 // Never insert into an editor that replaced the recording's editor.
                 if (token != generation || !isInputViewShown || connection !== currentInputConnection) return@post
                 busy = false
-                response.fold({ text ->
-                    if (commit(connection,text)) { cached?.delete(); cached = null; render(R.string.idle) }
-                    else render(R.string.commit_error)
+                response.fold({ transcript ->
+                    pendingTranscript = transcript
+                    cached?.delete()
+                    cached = null
+                    insertTranscript(connection, transcript)
+                    if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
                 }, { render(SahlUi.error(it)) })
             }
         }
     }
+
+    private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript) {
+        if (runCatching { commit(connection, transcript.text) }.getOrDefault(false)) {
+            pendingTranscript = null
+            render(R.string.idle)
+            status.text = ui.getString(R.string.transcribed_by, getStringFromUi(transcript.provider.label))
+        } else {
+            render(R.string.commit_error)
+        }
+    }
+
     private fun commit(connection: InputConnection, text: String): Boolean {
         val selected = connection.getSelectedText(0)
         val before = connection.getTextBeforeCursor(1,0)?.toString().orEmpty()
@@ -198,7 +229,7 @@ class SahlVoiceImeService : InputMethodService() {
     }
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
-        generation++; job?.cancel(true); job = null; busy = false; recording = false; awaitingSend = false
+        generation++; job?.cancel(true); job = null; pendingTranscript = null; busy = false; recording = false; awaitingSend = false
         handler.removeCallbacks(tick); stopDeleting(); recorder.cancel(); cached?.delete(); cached = null
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {

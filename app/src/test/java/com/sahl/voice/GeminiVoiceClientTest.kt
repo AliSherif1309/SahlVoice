@@ -32,6 +32,16 @@ class GeminiVoiceClientTest {
             assertNull(request.url.query); assertFalse(request.url.toString().contains("secret"))
         }
     }
+    @Test fun glossaryIsAppendedAsSpellingPreferencesOnlyForAudio() {
+        fun instruction(audio: ByteArray?) = JSONObject(
+            client.request("key", "model", DictationMode.CHAT, audio, " LIAISON XL،\nsahl, LIAISON XL ").body
+        ).getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertEquals("Return only OK.", instruction(null))
+        val actual = instruction(byteArrayOf(1))
+        assertTrue(actual.startsWith(DictationMode.CHAT.instruction()))
+        assertTrue(actual.endsWith("""["LIAISON XL","sahl"]"""))
+    }
+
     @Test fun modelCannotInjectUrlOrQuery() {
         listOf("bad?key=x","../other","bad/model", "").forEach { model -> fails<VoiceError.ApiError> { client.request("secret",model,DictationMode.CHAT) } }
         fails<VoiceError.MissingApiKey> { client.request(" ","model",DictationMode.CHAT) }

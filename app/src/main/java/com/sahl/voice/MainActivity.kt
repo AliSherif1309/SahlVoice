@@ -2,21 +2,38 @@ package com.sahl.voice
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val historyExecutor = Executors.newSingleThreadExecutor()
+    private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
+    private lateinit var historyList: LinearLayout
+    private lateinit var clearHistory: Button
+    private lateinit var groqStatus: TextView
+    private lateinit var providers: LinearLayout
     private lateinit var prefs: SecurePrefs
     private lateinit var microphone: Button
     private lateinit var enabled: Button
@@ -35,12 +52,14 @@ class MainActivity : Activity() {
         fun heading(id: Int) { page.addView(SahlUi.text(this, getString(id), 22f)) }
         fun card(id: Int, content: (LinearLayout) -> Unit) {
             val card = SahlUi.column(this).apply {
-                background = SahlUi.shape(if (SahlUi.dark(this@MainActivity)) 0xFF172820.toInt() else 0xFFFFFFFF.toInt())
+                background = cardBackground()
             }
             card.addView(SahlUi.text(this, getString(id), 20f)); content(card)
             page.addView(card, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = SahlUi.dp(this@MainActivity,16) })
         }
         heading(R.string.app_name); page.addView(SahlUi.text(this, getString(R.string.intro)))
+        result = SahlUi.text(this, "").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        page.addView(result)
         card(R.string.setup) { box ->
             microphone = SahlUi.button(this, "") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10) }
             enabled = SahlUi.button(this, "") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -49,13 +68,7 @@ class MainActivity : Activity() {
         }
         card(R.string.api_configuration) { box ->
             keyStatus = SahlUi.text(this, ""); box.addView(keyStatus)
-            val input = EditText(this).apply {
-                hint = getString(R.string.api_key); contentDescription = hint
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                isSaveEnabled = false
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                setSingleLine(true); setTextColor(SahlUi.ink(this@MainActivity))
-            }
+            val input = keyInput(R.string.api_key)
             box.addView(input)
             box.addView(SahlUi.button(this, getString(R.string.save)) {
                 secureAction { prefs.saveApiKey(input.text.toString()); input.text.clear(); show(R.string.key_saved) }; refreshKeyStatus()
@@ -89,6 +102,8 @@ class MainActivity : Activity() {
                 }
             }; box.addView(test)
         }
+        card(R.string.groq_configuration, ::groqSettings)
+        card(R.string.custom_glossary, ::glossarySettings)
         card(R.string.preferences) { box ->
             box.addView(SahlUi.text(this, getString(R.string.default_mode)))
             choices(box, DictationMode.entries.map { getString(it.label) }, prefs.mode.ordinal) { prefs.mode = DictationMode.entries[it] }
@@ -98,7 +113,20 @@ class MainActivity : Activity() {
                 if (prefs.language != tags[it]) { prefs.language = tags[it]; recreate() }
             }
         }
-        result = SahlUi.text(this, "").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }; page.addView(result)
+        card(R.string.recent_dictations) { box ->
+            val save = CheckBox(this).apply {
+                setText(R.string.save_history)
+                setTextColor(SahlUi.ink(this@MainActivity))
+                isChecked = prefs.saveHistory
+                setOnCheckedChangeListener { _, checked -> prefs.saveHistory = checked }
+            }
+            box.addView(save)
+            historyList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            box.addView(historyList)
+            clearHistory = SahlUi.button(this, getString(R.string.clear_all_dictations)) { confirmClearHistory() }
+            clearHistory.visibility = View.GONE
+            box.addView(clearHistory)
+        }
         page.addView(SahlUi.text(this,getString(R.string.privacy),14f))
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         setContentView(scroll)
@@ -106,6 +134,148 @@ class MainActivity : Activity() {
         SahlUi.insets(page)
         if (Build.VERSION.SDK_INT >= 33) back = Back33.register(this)
     }
+    private fun cardBackground() =
+        SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
+
+    private fun keyInput(label: Int) = EditText(this).apply {
+        hint = getString(label)
+        contentDescription = hint
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        isSaveEnabled = false
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        setSingleLine(true)
+        setTextColor(SahlUi.ink(this@MainActivity))
+    }
+
+    private fun groqSettings(box: LinearLayout) {
+        groqStatus = SahlUi.text(this, "")
+        box.addView(groqStatus)
+        val input = keyInput(R.string.groq_key)
+        box.addView(input)
+        box.addView(SahlUi.button(this, getString(R.string.save)) {
+            secureAction { prefs.saveGroqKey(input.text.toString()); input.text.clear(); show(R.string.key_saved) }
+            refreshGroqSettings()
+        })
+        box.addView(SahlUi.button(this, getString(R.string.clear)) {
+            secureAction { prefs.clearGroqKey(); input.text.clear(); show(R.string.key_cleared) }
+            refreshGroqSettings()
+        })
+        val model = EditText(this).apply {
+            hint = getString(R.string.custom_model)
+            contentDescription = getString(R.string.model)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            setText(prefs.groqModel)
+            setTextColor(SahlUi.ink(this@MainActivity))
+        }
+        box.addView(SahlUi.text(this, getString(R.string.model)))
+        box.addView(model)
+        box.addView(SahlUi.button(this, getString(R.string.save_model)) {
+            val value = model.text.toString().trim()
+            if (value.matches(Regex("[A-Za-z0-9._-]{1,100}")) && value !in listOf(".", "..")) {
+                prefs.groqModel = value
+                show(R.string.status_ready)
+            } else show(R.string.invalid_model)
+        })
+        val testGroq = SahlUi.button(this, getString(R.string.test_groq)) {}
+        testGroq.setOnClickListener {
+            testGroq.isEnabled = false
+            show(R.string.testing_connection)
+            val savedModel = prefs.groqModel
+            executor.execute {
+                val response = runCatching { GroqVoiceClient().testConnection(prefs.groqKey(), savedModel) }
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        testGroq.isEnabled = true
+                        show(response.exceptionOrNull()?.let(SahlUi::error) ?: R.string.connection_ok)
+                    }
+                }
+            }
+        }
+        box.addView(testGroq)
+        box.addView(SahlUi.text(this, getString(R.string.provider_mode)))
+        providers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(providers)
+        box.addView(SahlUi.text(this, getString(R.string.groq_mode_details), 14f))
+        refreshGroqSettings()
+    }
+
+    private fun refreshGroqSettings() {
+        val status = runCatching { if (prefs.groqKey().isBlank()) R.string.groq_key_missing else R.string.key_present }
+        groqStatus.setText(status.getOrDefault(R.string.storage_error))
+        providers.removeAllViews()
+        choices(providers, ProviderMode.entries.map { getString(it.label) }, prefs.providerMode.ordinal) {
+            prefs.providerMode = ProviderMode.entries[it]
+        }
+    }
+
+    private fun glossarySettings(box: LinearLayout) {
+        val input = EditText(this).apply {
+            hint = getString(R.string.glossary_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            filters = arrayOf(InputFilter.LengthFilter(4_000))
+            setText(prefs.glossary)
+            setTextColor(SahlUi.ink(this@MainActivity))
+        }
+        box.addView(input)
+        box.addView(SahlUi.button(this, getString(R.string.save_glossary)) {
+            prefs.glossary = input.text.toString().trim()
+            show(R.string.glossary_saved)
+        })
+    }
+
+    private fun loadHistory(edit: () -> Unit = {}) {
+        historyExecutor.execute {
+            val entries = runCatching { edit(); history.recent() }
+            runOnUiThread {
+                if (!isDestroyed) entries.fold(::renderHistory) { show(R.string.history_error) }
+            }
+        }
+    }
+
+    private fun renderHistory(entries: List<DictationHistory.Entry>) {
+        historyList.removeAllViews()
+        clearHistory.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
+        if (entries.isEmpty()) historyList.addView(SahlUi.text(this, getString(R.string.no_dictations)))
+        val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, resources.configuration.locales[0])
+        entries.forEach { entry ->
+            historyList.addView(SahlUi.text(this, entry.text).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
+            historyList.addView(SahlUi.text(this, getString(R.string.history_entry_details,
+                date.format(Date(entry.timestampMs)), getString(entry.mode.label), getString(entry.provider.label)), 14f))
+            val actions = LinearLayout(this)
+            actions.addView(SahlUi.icon(this, R.drawable.ic_copy, R.string.copy_dictation) {
+                val clip = ClipData.newPlainText(getString(R.string.recent_dictations), entry.text)
+                clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.dictation_copied, Toast.LENGTH_SHORT).show()
+            })
+            actions.addView(SahlUi.icon(this, R.drawable.ic_delete, R.string.delete_dictation) {
+                loadHistory { history.delete(entry.id) }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 12) })
+            historyList.addView(actions)
+        }
+    }
+
+    private fun confirmClearHistory() {
+        val dialog = Dialog(this)
+        val sheet = SahlUi.column(this).apply { background = cardBackground() }
+        sheet.addView(SahlUi.text(this, getString(R.string.clear_all_dictations), 20f))
+        sheet.addView(SahlUi.text(this, getString(R.string.clear_dictations_confirmation)))
+        sheet.addView(SahlUi.button(this, getString(R.string.clear_all_dictations)) {
+            dialog.dismiss()
+            loadHistory { history.clear() }
+        })
+        sheet.addView(SahlUi.button(this, getString(R.string.cancel)) { dialog.dismiss() })
+        dialog.setContentView(sheet)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(-1, -2)
+        }
+        dialog.show()
+    }
+
     private fun choices(box: LinearLayout, labels: List<String>, selected: Int, onChange: (Int) -> Unit) {
         val group = RadioGroup(this)
         labels.forEachIndexed { index, label -> group.addView(RadioButton(this).apply { id = View.generateViewId(); text = label; setTextColor(SahlUi.ink(this@MainActivity)); isChecked = index == selected }) }
@@ -113,7 +283,10 @@ class MainActivity : Activity() {
         box.addView(group)
     }
     private fun secureAction(block: () -> Unit) { try { block() } catch (_: Exception) { show(R.string.storage_error) } }
-    private fun show(id: Int) { result.setText(id) }
+    private fun show(id: Int) {
+        result.setText(id)
+        Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
+    }
     private fun refreshKeyStatus() {
         keyStatus.setText(runCatching { if (prefs.apiKey().isBlank()) R.string.key_missing else R.string.key_present }.getOrDefault(R.string.storage_error))
     }
@@ -127,10 +300,11 @@ class MainActivity : Activity() {
             android.content.ComponentName.unflattenFromString(it)?.packageName == packageName
         } == true)
         refreshKeyStatus()
+        loadHistory()
     }
     override fun onDestroy() {
         if (Build.VERSION.SDK_INT >= 33) back?.let { Back33.unregister(this,it) }
-        executor.shutdownNow(); super.onDestroy()
+        executor.shutdownNow(); historyExecutor.shutdown(); super.onDestroy()
     }
 }
 
