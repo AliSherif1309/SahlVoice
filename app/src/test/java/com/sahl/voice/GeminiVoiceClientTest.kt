@@ -54,6 +54,17 @@ class GeminiVoiceClientTest {
         assertTrue(prompt.contains("Output ONLY the final transcript. No quotes, markdown, commentary or preamble."))
     }
 
+    @Test fun latinScriptRuleSurvivesStreamingAndGlossaryInEveryMode() {
+        for (mode in DictationMode.entries) for (streaming in listOf(false, true)) {
+            val request = client.request("key", "model", mode, byteArrayOf(1), "GitHub", streaming)
+            val prompt = JSONObject(request.body).getJSONObject("system_instruction")
+                .getJSONArray("parts").getJSONObject(0).getString("text")
+            assertTrue(prompt.contains("always write it in English (Latin script)"))
+            assertTrue(prompt.contains("Never transliterate spoken English words into Arabic letters."))
+            listOf("update", "GitHub", "Flash Lite", "Obtainium").forEach { assertTrue(prompt.contains(it)) }
+        }
+    }
+
     @Test fun glossaryIsAppendedAsSpellingPreferencesOnlyForAudio() {
         fun instruction(audio: ByteArray?) = JSONObject(
             client.request("key", "model", DictationMode.CHAT, audio, " LIAISON XL،\nsahl, LIAISON XL ").body

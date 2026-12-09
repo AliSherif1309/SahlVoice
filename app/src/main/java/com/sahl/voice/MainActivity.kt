@@ -178,6 +178,7 @@ class MainActivity : Activity() {
             box.addView(clearHistory)
         }
         page.addView(SahlUi.text(this,getString(R.string.privacy),14f))
+        card(R.string.union_title, ::unionCard)
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         setContentView(scroll)
         SahlUi.applySystemBarAppearance(this)
@@ -188,6 +189,92 @@ class MainActivity : Activity() {
             checkForUpdates(manual = false)
         }
     }
+    private lateinit var unionRow: LinearLayout
+    private lateinit var unionEmpty: TextView
+
+    private fun unionCard(box: LinearLayout) {
+        unionEmpty = SahlUi.text(this, getString(R.string.union_empty))
+        box.addView(unionEmpty)
+        unionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        box.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(unionRow)
+        })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshUnion() {
+        val pm = packageManager
+        val flags = PackageManager.GET_META_DATA
+        val discovered = pm.queryIntentActivities(Intent("com.sahl.action.UNION_APP"), flags)
+        val legacy = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), flags)
+            .filter { it.activityInfo.packageName.startsWith("com.sahl.") ||
+                it.activityInfo.packageName.startsWith("com.aly.sahl") }
+        val apps = (discovered + legacy).filter { it.activityInfo.packageName != packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .sortedWith(compareBy<android.content.pm.ResolveInfo> {
+                it.activityInfo.metaData?.getInt("com.sahl.union.order", 1000) ?: 1000
+            }.thenBy { it.loadLabel(pm).toString() })
+        unionRow.removeAllViews()
+        unionEmpty.visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
+        val arabic = resources.configuration.locales[0].language == "ar"
+        for (app in apps) {
+            val info = app.activityInfo
+            val labelId = info.metaData?.getInt("com.sahl.union.short_label", 0) ?: 0
+            val label = if (labelId != 0) runCatching {
+                val config = android.content.res.Configuration(resources.configuration)
+                createPackageContext(info.packageName, 0).createConfigurationContext(config).getString(labelId)
+            }.getOrNull() else null
+            val fallback = app.loadLabel(pm).toString()
+                .replace(Regex("^(Sahl[ -]*|سهل[ -]*)", RegexOption.IGNORE_CASE), "").trim()
+            val key = info.packageName.substringAfterLast('.').removePrefix("sahl")
+            val known = when (key.lowercase(java.util.Locale.ROOT)) {
+                "home" -> if (arabic) "الرئيسية" else "Home"
+                "phone", "dialer" -> if (arabic) "الهاتف" else "Phone"
+                "contacts" -> if (arabic) "الجهات" else "Contacts"
+                "messages", "sms" -> if (arabic) "الرسائل" else "Messages"
+                "camera" -> if (arabic) "الكاميرا" else "Camera"
+                "gallery" -> if (arabic) "المعرض" else "Gallery"
+                "adhan", "azhan" -> if (arabic) "الأذان" else "Adhan"
+                "tasks" -> if (arabic) "المهام" else "Tasks"
+                "voice" -> if (arabic) "الصوت" else "Voice"
+                else -> fallback.ifBlank { app.loadLabel(pm).toString() }
+            }
+            val name = label?.takeIf { it.isNotBlank() } ?: known
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                val pad = SahlUi.dp(this@MainActivity, 12)
+                setPadding(pad, pad, pad, pad)
+                minimumWidth = SahlUi.dp(this@MainActivity, 88)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFF0E4D3B.toInt())
+                    cornerRadius = SahlUi.dp(this@MainActivity, 14).toFloat()
+                    setStroke(SahlUi.dp(this@MainActivity, 1), 0xFFD4A359.toInt())
+                }
+                isFocusable = true
+                addView(ImageView(this@MainActivity).apply {
+                    setImageDrawable(app.loadIcon(pm))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(SahlUi.dp(this@MainActivity, 40), SahlUi.dp(this@MainActivity, 40)))
+                addView(SahlUi.text(this@MainActivity, name, 14f).apply {
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setSingleLine(true)
+                }, LinearLayout.LayoutParams(-2, -2))
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_MAIN).setClassName(info.packageName, info.name))
+                    } catch (_: ActivityNotFoundException) { show(R.string.union_open_failed) }
+                    catch (_: SecurityException) { show(R.string.union_open_failed) }
+                }
+            }
+            unionRow.addView(tile, LinearLayout.LayoutParams(-2, -2).apply {
+                marginEnd = SahlUi.dp(this@MainActivity, 8)
+            })
+        }
+    }
+
     private fun cardBackground() =
         SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
 
@@ -644,6 +731,7 @@ class MainActivity : Activity() {
             android.content.ComponentName.unflattenFromString(it)?.packageName == packageName
         } == true)
         refreshKeyStatus()
+        refreshUnion()
         usageTick.run()
         loadHistory()
     }

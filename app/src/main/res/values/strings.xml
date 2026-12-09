@@ -124,4 +124,8 @@
     <string name="update_install_downloaded">Install downloaded update</string>
     <string name="update_allow_install">Allow app installation from Sahl Voice in Android settings, then return to install the update.</string>
     <string name="update_install_failed">Couldn\'t open the installer. Try again.</string>
+    <string name="union_title">Sahl Union</string>
+    <string name="union_voice">Voice</string>
+    <string name="union_empty">No other Sahl apps installed.</string>
+    <string name="union_open_failed">Unable to open this app.</string>
 </resources>
