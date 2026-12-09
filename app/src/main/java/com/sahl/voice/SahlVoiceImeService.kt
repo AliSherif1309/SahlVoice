@@ -37,6 +37,7 @@ class SahlVoiceImeService : InputMethodService() {
     private var mode = DictationMode.CHAT
     private var recording = false
     private var busy = false
+    private var awaitingSend = false
     private var cached: File? = null
     private var started = 0L
     private var generation = 0
@@ -49,7 +50,11 @@ class SahlVoiceImeService : InputMethodService() {
             val elapsed = (SystemClock.elapsedRealtime() - started) / 1000
             timer.text = String.format(ui.resources.configuration.locales[0], "%02d:%02d", elapsed / 60, elapsed % 60)
             level.progress = (sqrt(recorder.amplitude() / 32767.0) * 100).toInt()
-            if (elapsed >= 120) stopAndSend() else handler.postDelayed(this,150)
+            if (elapsed >= 120) {
+                recording = false
+                try { cached = recorder.stop(); awaitingSend = true; render(R.string.recording_limit) }
+                catch (_: Exception) { recorder.cancel(); render(R.string.record_error) }
+            } else handler.postDelayed(this,150)
         }
     }
     private val deleteRepeat = object : Runnable {
@@ -119,15 +124,25 @@ class SahlVoiceImeService : InputMethodService() {
         return panel
     }
     private fun getStringFromUi(id: Int) = ui.getString(id)
-    private fun updateModes() { modes.forEachIndexed { i,b -> b.isSelected = i == mode.ordinal; b.setTextColor(if (b.isSelected) SahlUi.GOLD else SahlUi.ink(ui)); b.isEnabled = !recording && !busy } }
+    private fun updateModes() {
+        modes.forEachIndexed { i, button ->
+            button.isSelected = i == mode.ordinal
+            button.setTextColor(if (button.isSelected) 0xFF142A23.toInt() else SahlUi.ink(ui))
+            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (button.isSelected) SahlUi.GOLD else if (SahlUi.dark(ui)) 0xFF203C32.toInt() else 0xFFE2F0EA.toInt())
+            button.isEnabled = !recording && !busy
+        }
+    }
     private fun render(message: Int) {
         if (!::stage.isInitialized) return
         status.setText(message)
         stage.isEnabled = !busy && !blocked
         stage.setImageResource(if (recording) R.drawable.ic_send else R.drawable.ic_mic)
         stage.contentDescription = getStringFromUi(if (recording) R.string.send else R.string.record)
+        stage.imageTintList = android.content.res.ColorStateList.valueOf(if (recording) 0xFF142A23.toInt() else SahlUi.ink(ui))
         stage.background = SahlUi.shape(if (recording) SahlUi.GOLD else SahlUi.EMERALD,1000f)
         cancel.visibility = if (recording || cached != null || busy) View.VISIBLE else View.GONE
+        retry.setText(if (awaitingSend) R.string.send_recording else R.string.retry)
         retry.visibility = if (!recording && !busy && cached != null && !blocked) View.VISIBLE else View.GONE
         level.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         if (!recording) timer.text = ""
@@ -158,7 +173,7 @@ class SahlVoiceImeService : InputMethodService() {
         val selectedMode = mode
         val model = prefs.model
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
-        busy = true; render(R.string.transcribing)
+        awaitingSend = false; busy = true; render(R.string.transcribing)
         job = executor.submit {
             val response = runCatching { GeminiVoiceClient().generate(prefs.apiKey(),model,selectedMode,audio) }
             handler.post {
@@ -183,7 +198,7 @@ class SahlVoiceImeService : InputMethodService() {
     }
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
-        generation++; job?.cancel(true); job = null; busy = false; recording = false
+        generation++; job?.cancel(true); job = null; busy = false; recording = false; awaitingSend = false
         handler.removeCallbacks(tick); stopDeleting(); recorder.cancel(); cached?.delete(); cached = null
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {

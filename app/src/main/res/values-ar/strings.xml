@@ -51,7 +51,9 @@
     <string name="record_error">تعذر التسجيل. تحقق من إذن الميكروفون وحاول مجددًا.</string>
     <string name="commit_error">تعذر إدراج النص. أعد المحاولة في هذا الحقل.</string>
     <string name="open_setup">فتح الإعدادات</string>
-    <string name="privacy">يُرسل الصوت إلى Google Gemini فقط عند الضغط على إيقاف وإرسال. قد تُحتسب رسوم على حساب API. التسجيلات مؤقتة وتُحذف بعد الإدراج أو الإلغاء أو مغادرة لوحة المفاتيح. لا يُحفظ سجل.</string>
+    <string name="privacy">يُرسل الصوت إلى Google Gemini فقط عند الضغط على إيقاف وإرسال أو إرسال التسجيل أو إعادة المحاولة. قد تُحتسب رسوم على حساب API. التسجيلات مؤقتة وتُحذف بعد الإدراج أو الإلغاء أو مغادرة لوحة المفاتيح. لا يُحفظ سجل.</string>
     <string name="password_blocked">الإدخال الصوتي معطّل في حقول كلمات المرور.</string>
     <string name="amplitude">مستوى الميكروفون</string>
+    <string name="send_recording">إرسال التسجيل</string>
+    <string name="recording_limit">تم بلوغ حد الدقيقتين. أرسل التسجيل أو سجّل مجددًا.</string>
 </resources>

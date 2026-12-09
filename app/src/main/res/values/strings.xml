@@ -51,7 +51,9 @@
     <string name="record_error">Recording failed. Check microphone access and try again.</string>
     <string name="commit_error">Text could not be inserted. Retry in this field.</string>
     <string name="open_setup">Open setup</string>
-    <string name="privacy">Audio is sent to Google Gemini only when you tap Stop and send. Your API account may be billed. Recordings are temporary and removed after insertion, cancellation or leaving the keyboard. No history is stored.</string>
+    <string name="privacy">Audio is sent to Google Gemini only when you tap Stop and send, Send recording or Retry. Your API account may be billed. Recordings are temporary and removed after insertion, cancellation or leaving the keyboard. No history is stored.</string>
     <string name="password_blocked">Voice input is disabled in password fields.</string>
     <string name="amplitude">Microphone level</string>
+    <string name="send_recording">Send recording</string>
+    <string name="recording_limit">Two-minute limit reached. Send this recording or record again.</string>
 </resources>
