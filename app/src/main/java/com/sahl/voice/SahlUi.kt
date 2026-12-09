@@ -43,9 +43,14 @@ object SahlUi {
     fun insets(view: View) {
         val left = view.paddingLeft; val top = view.paddingTop; val right = view.paddingRight; val bottom = view.paddingBottom
         view.setOnApplyWindowInsetsListener { v, i ->
-            @Suppress("DEPRECATION")
-            val edges = if (Build.VERSION.SDK_INT >= 30) i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
-            v.setPadding(left + (edges?.left ?: i.systemWindowInsetLeft), top + (edges?.top ?: i.systemWindowInsetTop), right + (edges?.right ?: i.systemWindowInsetRight), bottom + (edges?.bottom ?: i.systemWindowInsetBottom)); i
+            if (Build.VERSION.SDK_INT >= 30) {
+                val edges = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(left + edges.left, top + edges.top, right + edges.right, bottom + edges.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(left + i.systemWindowInsetLeft, top + i.systemWindowInsetTop, right + i.systemWindowInsetRight, bottom + i.systemWindowInsetBottom)
+            }
+            i
         }
         view.requestApplyInsets()
     }
