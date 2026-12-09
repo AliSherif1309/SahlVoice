@@ -1,0 +1,84 @@
+name: Signed release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;34.0.0
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Run tests and lint
+        run: ./gradlew testDebugUnitTest lintDebug
+      - name: Build and verify signed APK
+        id: signed
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 || secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEY_PASS || secrets.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::notice::Signed APK skipped because the keystore or its password is missing."
+            exit 0
+          fi
+          umask 077
+          KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/sahl-voice.XXXXXX")
+          export KEYSTORE_PATH
+          trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_B64
+          if [[ -z "$KEY_ALIAS" ]]; then
+            KEYSTORE_ENTRIES=$(LC_ALL=C keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD")
+            KEY_ALIAS=$(awk -F',' '/PrivateKeyEntry/{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}' <<< "$KEYSTORE_ENTRIES")
+            unset KEYSTORE_ENTRIES
+            if [[ -z "$KEY_ALIAS" ]]; then
+              echo "::error::No private key alias was found in the keystore."
+              exit 1
+            fi
+            echo "::add-mask::$KEY_ALIAS"
+            export KEY_ALIAS
+          fi
+          export VERSION_CODE=$((RUN_NUMBER + 1))
+          export VERSION_NAME="1.0.$RUN_NUMBER"
+          ./gradlew --no-daemon assembleRelease
+          APK="SahlVoice-v$VERSION_NAME.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub Release
+        if: steps.signed.outputs.apk != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.signed.outputs.tag }}
+          RELEASE_APK: ${{ steps.signed.outputs.apk }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists."
+          else
+            gh release create "$RELEASE_TAG" "$RELEASE_APK" --target "$GITHUB_SHA" --title "Sahl Voice $RELEASE_TAG" --generate-notes
+          fi

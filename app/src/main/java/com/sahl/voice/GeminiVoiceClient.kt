@@ -18,7 +18,7 @@ sealed class VoiceError : Exception() {
 
 class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     data class Request(val url: URL, val headers: Map<String, String>, val body: String)
-    fun request(key: String, model: String, mode: DictationMode, audio: ByteArray? = null): Request {
+    fun request(key: String, model: String, mode: DictationMode, audio: ByteArray? = null, glossary: String = ""): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
         if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw VoiceError.ApiError(400)
@@ -26,12 +26,18 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
             .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
         parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
-        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else mode.instruction()))))
+        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else instruction(mode, glossary)))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("generationConfig", JSONObject().put("temperature", 0.2)).toString()
         return Request(URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"),
             mapOf("x-goog-api-key" to key, "Content-Type" to "application/json"), body)
     }
+    private fun instruction(mode: DictationMode, glossary: String): String {
+        val terms = GlossaryHints.normalize(glossary)
+        return if (terms.isEmpty()) mode.instruction() else
+            "${mode.instruction()} Prefer these spellings when the terms are spoken: ${JSONArray(terms)}"
+    }
+
     fun extract(status: Int, body: String): String {
         when (status) {
             401, 403 -> throw VoiceError.Unauthorized
@@ -52,8 +58,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         } catch (e: VoiceError) { throw e }
         catch (_: org.json.JSONException) { throw VoiceError.ApiError(200) }
     }
-    fun generate(key: String, model: String, mode: DictationMode, audio: ByteArray? = null): String {
-        val request = request(key, model, mode, audio)
+    fun generate(key: String, model: String, mode: DictationMode, audio: ByteArray? = null, glossary: String = ""): String {
+        val request = request(key, model, mode, audio, glossary)
         var connection: HttpURLConnection? = null
         try {
             connection = open(request.url)

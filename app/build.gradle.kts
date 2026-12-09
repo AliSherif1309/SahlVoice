@@ -1,8 +1,31 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+
+val releaseKeystore = providers.environmentVariable("KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD").orNull ?: releaseStorePassword
+val hasReleaseSigning = listOf(releaseKeystore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.sahl.voice"
     compileSdk = 35
-    defaultConfig { applicationId = "com.sahl.voice"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
+    defaultConfig {
+        applicationId = "com.sahl.voice"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = providers.environmentVariable("VERSION_CODE").getOrElse("2").toInt()
+        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.2.0")
+    }
+    if (hasReleaseSigning) {
+        signingConfigs.create("release") {
+            storeFile = file(requireNotNull(releaseKeystore))
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.all { it.workingDir = projectDir } }

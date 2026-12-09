@@ -12,29 +12,62 @@ import javax.crypto.spec.GCMParameterSpec
 
 class SecurePrefs(context: Context) {
     private val prefs = context.getSharedPreferences("voice_settings", Context.MODE_PRIVATE)
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(keyLock) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("sahl_voice_api", null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder("sahl_voice_api", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
-    fun apiKey(): String {
-        val encrypted = prefs.getString("api_cipher", null) ?: return ""
-        val iv = prefs.getString("api_iv", null) ?: return ""
+    fun apiKey() = readKey("api")
+    fun groqKey() = readKey("groq_api")
+    fun saveApiKey(value: String) = saveKey("api", value)
+    fun saveGroqKey(value: String) = saveKey("groq_api", value)
+    fun clearApiKey() = clearKey("api")
+    fun clearGroqKey() = clearKey("groq_api")
+
+    private fun readKey(prefix: String): String {
+        val encrypted = prefs.getString("${prefix}_cipher", null) ?: return ""
+        val iv = prefs.getString("${prefix}_iv", null) ?: return ""
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.getDecoder().decode(iv)))
         return String(cipher.doFinal(Base64.getDecoder().decode(encrypted)), Charsets.UTF_8)
     }
-    fun saveApiKey(value: String) {
-        if (value.isBlank()) { clearApiKey(); return }
+    private fun saveKey(prefix: String, value: String) {
+        if (value.isBlank()) { clearKey(prefix); return }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
-        check(prefs.edit().putString("api_cipher", Base64.getEncoder().encodeToString(encrypted))
-            .putString("api_iv", Base64.getEncoder().encodeToString(cipher.iv)).commit())
+        check(prefs.edit().putString("${prefix}_cipher", Base64.getEncoder().encodeToString(encrypted))
+            .putString("${prefix}_iv", Base64.getEncoder().encodeToString(cipher.iv)).commit())
     }
-    fun clearApiKey() { check(prefs.edit().remove("api_cipher").remove("api_iv").commit()) }
+    private fun clearKey(prefix: String) {
+        check(prefs.edit().remove("${prefix}_cipher").remove("${prefix}_iv").commit())
+    }
+
+    var providerMode: ProviderMode
+        get() = prefs.getString("provider_mode", null)
+            ?.let { stored -> ProviderMode.entries.find { it.name == stored } }
+            ?: if (hasGroqKey()) ProviderMode.GEMINI_WITH_GROQ_FALLBACK else ProviderMode.GEMINI_ONLY
+        set(value) { prefs.edit().putString("provider_mode", value.name).apply() }
+
+    fun hasGroqKey() = prefs.contains("groq_api_cipher")
+    fun hasDictationKey(): Boolean = when (providerMode) {
+        ProviderMode.GROQ_ONLY -> groqKey().isNotBlank()
+        ProviderMode.GEMINI_ONLY -> apiKey().isNotBlank()
+        ProviderMode.GEMINI_WITH_GROQ_FALLBACK -> apiKey().isNotBlank() || groqKey().isNotBlank()
+    }
+
+    var groqModel: String
+        get() = prefs.getString("groq_model", GroqVoiceClient.DEFAULT_MODEL)!!
+        set(value) { prefs.edit().putString("groq_model", value).apply() }
+    var glossary: String
+        get() = prefs.getString("glossary", "")!!
+        set(value) { prefs.edit().putString("glossary", value).apply() }
+    var saveHistory: Boolean
+        get() = prefs.getBoolean("save_history", true)
+        set(value) { prefs.edit().putBoolean("save_history", value).apply() }
+
     var model: String
         get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
         set(value) { prefs.edit().putString("model", value).apply() }
@@ -44,4 +77,6 @@ class SecurePrefs(context: Context) {
     var language: String
         get() = prefs.getString("language", "system")!!
         set(value) { prefs.edit().putString("language", value).apply() }
+
+    private companion object { val keyLock = Any() }
 }
