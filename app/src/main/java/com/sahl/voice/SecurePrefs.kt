@@ -69,6 +69,14 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean("save_history", true)
         set(value) { prefs.edit().putBoolean("save_history", value).apply() }
 
+    var automaticUpdateChecks: Boolean
+        get() = prefs.getBoolean("automatic_update_checks", true)
+        set(value) { prefs.edit().putBoolean("automatic_update_checks", value).apply() }
+
+    var lastUpdateCheck: Long
+        get() = prefs.getLong("last_update_check", 0)
+        set(value) { prefs.edit().putLong("last_update_check", value).apply() }
+
     var model: String
         get() {
             val saved = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
@@ -85,6 +93,7 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
         set(value) { prefs.edit().putString("language", value).apply() }
 
     companion object {
+        const val HYDROGEN_MODEL = "gemini-4-hydrogen"
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         private const val REMOVED_MODEL = "gemini-3.8-flash"
         private val keyLock = Any()

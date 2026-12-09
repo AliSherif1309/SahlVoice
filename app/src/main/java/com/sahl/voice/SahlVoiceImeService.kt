@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -18,10 +20,14 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.io.File
+import java.text.NumberFormat
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import kotlin.math.sqrt
+
+internal fun toggleQuickGeminiModel(currentModel: String): String =
+    if (currentModel == SecurePrefs.DEFAULT_MODEL) SecurePrefs.HYDROGEN_MODEL else SecurePrefs.DEFAULT_MODEL
 
 class SahlVoiceImeService : InputMethodService() {
     private val handler = Handler(Looper.getMainLooper())
@@ -39,6 +45,7 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var cancel: ImageButton
     private lateinit var retry: Button
     private lateinit var status: TextView
+    private lateinit var modelPill: Button
     private lateinit var timer: TextView
     private lateinit var level: ProgressBar
     private val modes = mutableListOf<Button>()
@@ -97,7 +104,26 @@ class SahlVoiceImeService : InputMethodService() {
         }
         panel.addView(strip); updateModes()
         status = SahlUi.text(ui,getStringFromUi(R.string.idle)).apply { gravity = android.view.Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        panel.addView(status)
+        val statusRow = LinearLayout(ui).apply { gravity = Gravity.CENTER_VERTICAL }
+        statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        modelPill = Button(ui).apply {
+            textSize = 13f
+            isAllCaps = false
+            minHeight = 0
+            minimumHeight = 0
+            val inset = SahlUi.dp(ui, 10)
+            setPaddingRelative(inset, 0, inset, 0)
+            backgroundTintList = null
+            setOnClickListener {
+                if (!recording && !busy && prefs.providerMode != ProviderMode.GROQ_ONLY) {
+                    prefs.model = toggleQuickGeminiModel(prefs.model)
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    refreshModelPill()
+                }
+            }
+        }
+        statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, -1))
+        panel.addView(statusRow)
         val center = LinearLayout(ui).apply { gravity = android.view.Gravity.CENTER }
         stage = SahlUi.icon(ui,R.drawable.ic_mic,R.string.record) { if (recording) stopAndSend() else begin() }.apply { background = SahlUi.shape(SahlUi.EMERALD,1000f) }
         center.addView(stage,LinearLayout.LayoutParams(SahlUi.dp(ui,76),SahlUi.dp(ui,76)))
@@ -153,6 +179,32 @@ class SahlVoiceImeService : InputMethodService() {
             button.isEnabled = !recording && !busy
         }
     }
+    private fun refreshModelPill() {
+        val visible = prefs.providerMode != ProviderMode.GROQ_ONLY
+        modelPill.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) return
+        val model = prefs.model
+        val hydrogen = model == SecurePrefs.HYDROGEN_MODEL
+        modelPill.text = when (model) {
+            SecurePrefs.HYDROGEN_MODEL -> {
+                val remaining = usage.usage(model).remainingRequests ?: 0
+                val numbers = NumberFormat.getIntegerInstance(ui.resources.configuration.locales[0])
+                ui.getString(R.string.quick_model_hydrogen, numbers.format(remaining))
+            }
+            SecurePrefs.DEFAULT_MODEL -> getStringFromUi(R.string.quick_model_lite)
+            else -> getStringFromUi(R.string.quick_model_custom)
+        }
+        modelPill.contentDescription = ui.getString(R.string.quick_model_action, modelPill.text)
+        modelPill.isEnabled = !recording && !busy
+        modelPill.alpha = if (modelPill.isEnabled) 1f else 0.6f
+        modelPill.setTextColor(if (hydrogen) 0xFF142A23.toInt() else SahlUi.ink(ui))
+        val color = when {
+            hydrogen -> SahlUi.GOLD
+            SahlUi.dark(ui) -> 0xFF203C32.toInt()
+            else -> 0xFFE2F0EA.toInt()
+        }
+        modelPill.background = SahlUi.shape(color, 1000f)
+    }
     private fun render(message: Int) {
         if (!::stage.isInitialized) return
         status.setText(message)
@@ -167,6 +219,7 @@ class SahlVoiceImeService : InputMethodService() {
         level.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         if (!recording) timer.text = ""
         updateModes()
+        refreshModelPill()
     }
     private fun openSetup() { resetSession(); startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun begin() {
