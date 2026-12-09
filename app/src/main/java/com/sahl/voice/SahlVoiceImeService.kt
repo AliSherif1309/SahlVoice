@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -88,7 +89,11 @@ class SahlVoiceImeService : InputMethodService() {
             return SahlUi.icon(ui,icon,label,action).also { utilities.addView(it,LinearLayout.LayoutParams(0,SahlUi.dp(ui,48),1f)) }
         }
         utility(R.drawable.ic_globe,R.string.switch_keyboard) {
-            if (!switchToNextInputMethod(false)) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+            val manager = getSystemService(InputMethodManager::class.java)
+            @Suppress("DEPRECATION")
+            val switched = if (Build.VERSION.SDK_INT >= 28) switchToNextInputMethod(false)
+                else window.window?.attributes?.token?.let { manager.switchToNextInputMethod(it,false) } ?: false
+            if (!switched) manager.showInputMethodPicker()
         }
         utility(R.drawable.ic_space,R.string.space) { currentInputConnection?.commitText(" ",1) }
         utility(R.drawable.ic_newline,R.string.newline) { currentInputConnection?.commitText("\n",1) }
