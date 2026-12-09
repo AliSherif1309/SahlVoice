@@ -1,6 +1,7 @@
 package com.sahl.voice
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -10,8 +11,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class SecurePrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("voice_settings", Context.MODE_PRIVATE)
+class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("voice_settings", Context.MODE_PRIVATE))
     private fun key(): SecretKey = synchronized(keyLock) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("sahl_voice_api", null) as? SecretKey)?.let { return it }
@@ -69,8 +70,13 @@ class SecurePrefs(context: Context) {
         set(value) { prefs.edit().putBoolean("save_history", value).apply() }
 
     var model: String
-        get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
-        set(value) { prefs.edit().putString("model", value).apply() }
+        get() {
+            val saved = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+            if (saved != REMOVED_MODEL) return saved
+            model = DEFAULT_MODEL
+            return DEFAULT_MODEL
+        }
+        set(value) { prefs.edit().putString("model", if (value == REMOVED_MODEL) DEFAULT_MODEL else value).apply() }
     var mode: DictationMode
         get() = runCatching { DictationMode.valueOf(prefs.getString("mode", "CHAT")!!) }.getOrDefault(DictationMode.CHAT)
         set(value) { prefs.edit().putString("mode", value.name).apply() }
@@ -78,5 +84,9 @@ class SecurePrefs(context: Context) {
         get() = prefs.getString("language", "system")!!
         set(value) { prefs.edit().putString("language", value).apply() }
 
-    private companion object { val keyLock = Any() }
+    companion object {
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        private const val REMOVED_MODEL = "gemini-3.8-flash"
+        private val keyLock = Any()
+    }
 }

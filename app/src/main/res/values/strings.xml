@@ -84,4 +84,14 @@
     <string name="clear_dictations_confirmation">Delete all saved dictations from this device?</string>
     <string name="history_error">Could not access dictation history.</string>
     <string name="transcribed_by">Transcribed by %1$s</string>
+    <string name="gemini_usage">Gemini Usage</string>
+    <string name="gemini_requests_today">Requests today: %1$s</string>
+    <string name="gemini_tokens_today">Tokens today: %1$s</string>
+    <string name="gemini_usage_fraction">%1$s / %2$s</string>
+    <string name="gemini_reset_countdown">Resets in %1$sh %2$sm</string>
+    <string name="gemini_usage_local">Counts Gemini requests from this app. Resets at midnight Pacific Time.</string>
+    <string name="reset_counter">Reset Counter</string>
+    <string name="ai_studio_limits">Open AI Studio Limits</string>
+    <string name="browser_unavailable">Install a browser to open AI Studio.</string>
+    <string name="partial_transcript">Dictation stopped. The text already inserted is still in the field.</string>
 </resources>

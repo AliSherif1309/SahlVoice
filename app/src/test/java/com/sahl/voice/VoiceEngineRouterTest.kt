@@ -18,6 +18,17 @@ class VoiceEngineRouterTest {
         }
     }
 
+    @Test fun retryableFailureAfterAnEditorCommitNeverRepeatsTheRecordingInGroq() {
+        val router = VoiceEngineRouter(
+            { _, _ -> throw VoiceError.NetworkError },
+            { _, _ -> throw AssertionError("Groq should not run after text was inserted") }
+        )
+        val error = runCatching {
+            router.transcribe(fallback, true, DictationMode.CHAT, audio, hasCommittedGeminiText = { true })
+        }.exceptionOrNull()
+        assertSame(VoiceError.NetworkError, error)
+    }
+
     @Test fun noFallbackInGeminiOnlyWithoutGroqKeyOrForNonRetryableErrors() {
         fun failure(error: VoiceError, mode: ProviderMode, groqKey: Boolean): Throwable? {
             val router = VoiceEngineRouter({ _, _ -> throw error }, { _, _ -> throw AssertionError("Groq should not run") })

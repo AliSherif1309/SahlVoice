@@ -3,13 +3,16 @@ package com.sahl.voice
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.icu.text.CompactDecimalFormat
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -23,6 +26,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.io.File
 import java.text.DateFormat
+import java.text.NumberFormat
+import java.time.Instant
 import java.util.Date
 import java.util.concurrent.Executors
 
@@ -30,6 +35,17 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val historyExecutor = Executors.newSingleThreadExecutor()
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
+    private val geminiUsage by lazy { GeminiUsageTracker(this) }
+    private lateinit var usageModel: TextView
+    private lateinit var usageRequests: TextView
+    private lateinit var usageTokens: TextView
+    private lateinit var usageCountdown: TextView
+    private val usageTick = object : Runnable {
+        override fun run() {
+            val remaining = refreshGeminiUsage()
+            usageCountdown.postDelayed(this, remaining % 60_000 + 1)
+        }
+    }
     private lateinit var historyList: LinearLayout
     private lateinit var clearHistory: Button
     private lateinit var groqStatus: TextView
@@ -82,26 +98,37 @@ class MainActivity : Activity() {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 setSingleLine(true); setText(prefs.model); setTextColor(SahlUi.ink(this@MainActivity))
             }
-            val presets = arrayOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
-            presets.forEach { model -> box.addView(SahlUi.button(this, model) { prefs.model = model; custom.setText(model) }) }
+            listOf(SecurePrefs.DEFAULT_MODEL, "gemini-4-hydrogen").forEach { model ->
+                box.addView(SahlUi.button(this, model) {
+                    prefs.model = model
+                    custom.setText(model)
+                    refreshGeminiUsage()
+                })
+            }
             box.addView(custom)
             box.addView(SahlUi.button(this, getString(R.string.save)) {
                 val model = custom.text.toString().trim()
-                if (model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) { prefs.model = model; show(R.string.status_ready) }
-                else show(R.string.invalid_model)
+                if (model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) {
+                    prefs.model = model
+                    custom.setText(prefs.model)
+                    refreshGeminiUsage()
+                    show(R.string.status_ready)
+                } else show(R.string.invalid_model)
             })
             test = SahlUi.button(this, getString(R.string.test_connection)) {
                 test.isEnabled = false; show(R.string.transcribing)
                 val model = prefs.model
                 executor.execute {
-                    val response = runCatching { GeminiVoiceClient().generate(prefs.apiKey(), model, prefs.mode) }
+                    val response = runCatching { GeminiVoiceClient().testConnection(prefs.apiKey(), model, prefs.mode, geminiUsage) }
                     runOnUiThread { if (!isDestroyed) {
                         test.isEnabled = true
+                        refreshGeminiUsage()
                         show(response.exceptionOrNull()?.let(SahlUi::error) ?: R.string.connection_ok)
                     } }
                 }
             }; box.addView(test)
         }
+        card(R.string.gemini_usage, ::geminiUsageCard)
         card(R.string.groq_configuration, ::groqSettings)
         card(R.string.custom_glossary, ::glossarySettings)
         card(R.string.preferences) { box ->
@@ -136,6 +163,49 @@ class MainActivity : Activity() {
     }
     private fun cardBackground() =
         SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
+
+    private fun geminiUsageCard(box: LinearLayout) {
+        usageModel = SahlUi.text(this, "", 18f).apply { textDirection = View.TEXT_DIRECTION_LTR }
+        usageRequests = SahlUi.text(this, "")
+        usageTokens = SahlUi.text(this, "")
+        usageCountdown = SahlUi.text(this, "")
+        listOf(usageModel, usageRequests, usageTokens, usageCountdown).forEach { box.addView(it) }
+        box.addView(SahlUi.text(this, getString(R.string.gemini_usage_local), 14f))
+        box.addView(SahlUi.button(this, getString(R.string.reset_counter)) {
+            geminiUsage.reset(prefs.model)
+            refreshGeminiUsage()
+        }, LinearLayout.LayoutParams(-2, -2))
+        box.addView(SahlUi.button(this, getString(R.string.ai_studio_limits)) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/rate-limit")))
+            } catch (_: ActivityNotFoundException) {
+                show(R.string.browser_unavailable)
+            }
+        }, LinearLayout.LayoutParams(-2, -2))
+    }
+
+    private fun refreshGeminiUsage(): Long {
+        val model = prefs.model
+        val stats = geminiUsage.usage(model)
+        val locale = resources.configuration.locales[0]
+        val numbers = NumberFormat.getIntegerInstance(locale)
+        usageModel.text = model
+        val requests = numbers.format(stats.requestsToday)
+        val requestCount = stats.learnedDailyLimit?.let {
+            getString(R.string.gemini_usage_fraction, requests, numbers.format(it))
+        } ?: requests
+        usageRequests.text = getString(R.string.gemini_requests_today, requestCount)
+        val tokens = if (stats.tokensToday < 1_000) numbers.format(stats.tokensToday) else {
+            CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT).apply {
+                maximumFractionDigits = 1
+            }.format(stats.tokensToday)
+        }
+        usageTokens.text = getString(R.string.gemini_tokens_today, tokens)
+        val remaining = GeminiUsageTracker.nextResetCountdown(Instant.now()).toMillis()
+        val minutes = (remaining + 59_999) / 60_000
+        usageCountdown.text = getString(R.string.gemini_reset_countdown, numbers.format(minutes / 60), numbers.format(minutes % 60))
+        return remaining
+    }
 
     private fun keyInput(label: Int) = EditText(this).apply {
         hint = getString(label)
@@ -300,7 +370,12 @@ class MainActivity : Activity() {
             android.content.ComponentName.unflattenFromString(it)?.packageName == packageName
         } == true)
         refreshKeyStatus()
+        usageTick.run()
         loadHistory()
+    }
+    override fun onPause() {
+        usageCountdown.removeCallbacks(usageTick)
+        super.onPause()
     }
     override fun onDestroy() {
         if (Build.VERSION.SDK_INT >= 33) back?.let { Back33.unregister(this,it) }

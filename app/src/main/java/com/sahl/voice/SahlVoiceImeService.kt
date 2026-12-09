@@ -19,13 +19,17 @@ import android.widget.*
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import kotlin.math.sqrt
 
 class SahlVoiceImeService : InputMethodService() {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val recorder by lazy { AudioRecorderHelper(this) }
+    private val usage by lazy { GeminiUsageTracker(this) }
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
+    private class StreamCommitError : Exception()
+
     private var pendingTranscript: VoiceTranscript? = null
     private lateinit var prefs: SecurePrefs
     private lateinit var ui: Context
@@ -181,38 +185,81 @@ class SahlVoiceImeService : InputMethodService() {
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
         job = executor.submit {
+            var streamed = false
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val router = VoiceEngineRouter(
-                    gemini = { mode, bytes -> GeminiVoiceClient().generate(geminiKey, geminiModel, mode, bytes, glossary) },
+                    gemini = { mode, bytes ->
+                        GeminiVoiceClient().stream(geminiKey, geminiModel, mode, bytes, glossary, usage) { delta ->
+                            commitStreamChunk(token, connection, delta, first = !streamed)
+                            streamed = true
+                        }
+                    },
                     groq = { mode, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary) }
                 )
-                router.transcribe(providerMode, prefs.hasGroqKey(), selectedMode, audio, geminiKey.isNotBlank())
+                router.transcribe(
+                    providerMode, prefs.hasGroqKey(), selectedMode, audio,
+                    hasGeminiKey = geminiKey.isNotBlank(),
+                    hasCommittedGeminiText = { streamed }
+                )
             }
             if (token != generation || Thread.currentThread().isInterrupted) return@submit
             val historyFailed = response.getOrNull()?.let { transcript ->
                 prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
             } ?: false
             handler.post {
-                // Never insert into an editor that replaced the recording's editor.
-                if (token != generation || !isInputViewShown || connection !== currentInputConnection) return@post
+                if (!canInsert(token, connection)) return@post
                 busy = false
-                response.fold({ transcript ->
-                    pendingTranscript = transcript
+                if (streamed || response.isSuccess) {
                     cached?.delete()
                     cached = null
-                    insertTranscript(connection, transcript)
+                }
+                response.fold({ transcript ->
+                    if (streamed) showTranscribed(transcript.provider) else {
+                        pendingTranscript = transcript
+                        insertTranscript(connection, transcript)
+                    }
                     if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
-                }, { render(SahlUi.error(it)) })
+                }, { error ->
+                    render(when {
+                        streamed -> R.string.partial_transcript
+                        error is StreamCommitError -> R.string.commit_error
+                        else -> SahlUi.error(error)
+                    })
+                })
             }
         }
+    }
+
+    private fun canInsert(token: Int, connection: InputConnection) =
+        token == generation && isInputViewShown && connection === currentInputConnection
+
+    private fun commitStreamChunk(token: Int, connection: InputConnection, delta: String, first: Boolean) {
+        // Wait for the UI acknowledgement so fallback sees whether text reached the editor.
+        val insert = FutureTask {
+            canInsert(token, connection) && runCatching {
+                if (first) commit(connection, delta) else connection.commitText(delta, 1)
+            }.getOrDefault(false)
+        }
+        if (!handler.post(insert)) throw StreamCommitError()
+        try {
+            if (!insert.get()) throw StreamCommitError()
+        } catch (error: InterruptedException) {
+            insert.cancel(false)
+            Thread.currentThread().interrupt()
+            throw error
+        }
+    }
+
+    private fun showTranscribed(provider: VoiceProvider) {
+        render(R.string.idle)
+        status.text = ui.getString(R.string.transcribed_by, getStringFromUi(provider.label))
     }
 
     private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript) {
         if (runCatching { commit(connection, transcript.text) }.getOrDefault(false)) {
             pendingTranscript = null
-            render(R.string.idle)
-            status.text = ui.getString(R.string.transcribed_by, getStringFromUi(transcript.provider.label))
+            showTranscribed(transcript.provider)
         } else {
             render(R.string.commit_error)
         }
