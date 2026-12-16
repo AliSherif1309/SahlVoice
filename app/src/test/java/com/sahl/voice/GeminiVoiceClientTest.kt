@@ -94,7 +94,22 @@ class GeminiVoiceClientTest {
         assertTrue(parts.getJSONObject(2).getString("text").contains("Dictation audio"))
         assertArrayEquals(audio, Base64.getDecoder().decode(parts.getJSONObject(3).getJSONObject("inline_data").getString("data")))
         val prompt = root.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Always write spoken Arabic in Arabic script"))
+        assertTrue(prompt.contains("ignore the language and words spoken in the reference sample"))
         assertTrue(prompt.contains("Transcribe ONLY speech spoken by the primary speaker"))
+    }
+
+    @Test fun dictationLanguageHintIsIncludedWhenSpecified() {
+        val request = client.request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = byteArrayOf(1, 2, 3),
+            dictationLanguage = DictationLanguage.AR_EG_EN
+        )
+        val prompt = JSONObject(request.body).getJSONObject("system_instruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Egyptian Arabic (in Arabic script) and English (in Latin script)"))
     }
 
     @Test fun foregroundOnlyWithoutProfileAddsClosestSpeakerRule() {
