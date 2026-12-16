@@ -168,7 +168,12 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
 
     internal fun stream(
         key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
-        usage: GeminiUsageTracker, mimeType: String = "audio/mp4", onChunk: (String) -> Unit
+        usage: GeminiUsageTracker, onChunk: (String) -> Unit
+    ) = execute(key, model, mode, audio, glossary, usage, onChunk)
+
+    internal fun stream(
+        key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
+        usage: GeminiUsageTracker, mimeType: String, onChunk: (String) -> Unit
     ) = execute(key, model, mode, audio, glossary, usage, onChunk, mimeType = mimeType)
 
     internal fun streamTextTransform(
