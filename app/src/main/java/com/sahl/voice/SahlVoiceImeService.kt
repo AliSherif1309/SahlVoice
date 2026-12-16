@@ -335,7 +335,6 @@ class SahlVoiceImeService : InputMethodService() {
     private fun shouldUseLiveStreaming(): Boolean =
         prefs.liveStreaming &&
             prefs.providerMode != ProviderMode.GROQ_ONLY &&
-            !(prefs.myVoiceOnly && voiceProfile.hasProfile()) &&
             runCatching { prefs.apiKey().isNotBlank() }.getOrDefault(false)
 
     private fun closeLiveSession() {
@@ -502,6 +501,11 @@ class SahlVoiceImeService : InputMethodService() {
             sendCached()
             return
         }
+        if (prefs.myVoiceOnly && voiceProfile.hasProfile()) {
+            session.close()
+            sendCached()
+            return
+        }
 
         val token = ++generation
         val selectedMode = mode
@@ -511,6 +515,7 @@ class SahlVoiceImeService : InputMethodService() {
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
         val myVoiceOnly = prefs.myVoiceOnly
+        val dictationLang = prefs.dictationLanguage
         awaitingSend = false; busy = true; render(R.string.transcribing)
 
         job = executor.submit {
@@ -528,7 +533,8 @@ class SahlVoiceImeService : InputMethodService() {
                             geminiClient.stream(
                                 geminiKey, geminiModel, m, bytes, glossary, usage,
                                 mimeType = "audio/wav", removeFillers = smartCleanup,
-                                referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                                referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                                dictationLanguage = dictationLang
                             ) { delta ->
                                 commitStreamChunk(token, connection, delta, first = !streamed)
                                 streamed = true
@@ -564,7 +570,8 @@ class SahlVoiceImeService : InputMethodService() {
                                 geminiClient.stream(
                                     geminiKey, geminiModel, m, bytes, glossary, usage,
                                     mimeType = "audio/wav", removeFillers = smartCleanup,
-                                    referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                                    referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                                    dictationLanguage = dictationLang
                                 ) { delta ->
                                     commitStreamChunk(token, connection, delta, first = !streamed)
                                     streamed = true
@@ -598,6 +605,7 @@ class SahlVoiceImeService : InputMethodService() {
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
         val myVoiceOnly = prefs.myVoiceOnly
+        val dictationLang = prefs.dictationLanguage
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
@@ -611,7 +619,8 @@ class SahlVoiceImeService : InputMethodService() {
                         geminiClient.stream(
                             geminiKey, geminiModel, mode, bytes, glossary, usage,
                             mimeType = mimeType, removeFillers = smartCleanup,
-                            referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                            referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                            dictationLanguage = dictationLang
                         ) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true

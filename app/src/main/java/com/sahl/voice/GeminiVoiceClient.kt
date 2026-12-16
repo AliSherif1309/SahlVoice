@@ -40,7 +40,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         removeFillers: Boolean = true,
         referenceAudio: ByteArray? = null,
         referenceMimeType: String = "audio/mp4",
-        foregroundOnly: Boolean = false
+        foregroundOnly: Boolean = false,
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
     ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
@@ -81,7 +82,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 glossary = glossary,
                 removeFillers = removeFillers,
                 foregroundOnly = foregroundOnly || hasVoiceProfile,
-                hasVoiceProfile = hasVoiceProfile
+                hasVoiceProfile = hasVoiceProfile,
+                dictationLanguage = dictationLanguage
             )
         }
         val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
@@ -97,10 +99,18 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         glossary: String,
         removeFillers: Boolean,
         foregroundOnly: Boolean = false,
-        hasVoiceProfile: Boolean = false
+        hasVoiceProfile: Boolean = false,
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
     ): String {
         val terms = GlossaryHints.normalize(glossary)
-        val base = mode.instruction(removeFillers, foregroundOnly, hasVoiceProfile)
+        val langHint = when (dictationLanguage) {
+            DictationLanguage.AUTO -> ""
+            DictationLanguage.AR_EG_EN -> " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script)."
+            DictationLanguage.AR_EN -> " Expected speech language: Arabic (in Arabic script) and English (in Latin script)."
+            DictationLanguage.AR_ONLY -> " Expected speech language: Arabic only, written in Arabic script."
+            DictationLanguage.EN_ONLY -> " Expected speech language: English only, written in Latin script."
+        }
+        val base = mode.instruction(removeFillers, foregroundOnly, hasVoiceProfile) + langHint
         return if (terms.isEmpty()) base else
             "$base Prefer these spellings when the terms are spoken: ${JSONArray(terms)}"
     }
@@ -202,11 +212,13 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     internal fun stream(
         key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
         usage: GeminiUsageTracker, mimeType: String, removeFillers: Boolean = true,
-        referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false, onChunk: (String) -> Unit
+        referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO, onChunk: (String) -> Unit
     ) = execute(
         key, model, mode, audio, glossary, usage, onChunk,
         mimeType = mimeType, removeFillers = removeFillers,
-        referenceAudio = referenceAudio, foregroundOnly = foregroundOnly
+        referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
+        dictationLanguage = dictationLanguage
     )
 
     internal fun streamTextTransform(
@@ -221,7 +233,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         key: String, model: String, mode: DictationMode, audio: ByteArray?, glossary: String,
         usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?, diagnoseHttp: Boolean = false,
         mimeType: String = "audio/mp4", sourceText: String? = null, removeFillers: Boolean = true,
-        referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false
+        referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
     ): String {
         val hasPayload = audio != null || sourceText != null
         var thinking = hasPayload && model !in modelsWithoutThinking
@@ -230,7 +243,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             val request = request(
                 key, model, mode, audio, glossary, onChunk != null, thinking, temperature,
                 mimeType = mimeType, sourceText = sourceText, removeFillers = removeFillers,
-                referenceAudio = referenceAudio, foregroundOnly = foregroundOnly
+                referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
+                dictationLanguage = dictationLanguage
             )
             var connection: HttpURLConnection? = null
             var counted: GeminiUsageTracker.RequestDay? = null
