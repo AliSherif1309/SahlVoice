@@ -27,9 +27,12 @@ class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openCo
                     line("")
                     line(value)
                 }
+                val isWav = audio.size >= 12 &&
+                    audio[0] == 'R'.code.toByte() && audio[1] == 'I'.code.toByte() &&
+                    audio[2] == 'F'.code.toByte() && audio[3] == 'F'.code.toByte()
                 line("--$boundary")
-                line("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"")
-                line("Content-Type: audio/mp4")
+                line("Content-Disposition: form-data; name=\"file\"; filename=\"${if (isWav) "audio.wav" else "audio.m4a"}\"")
+                line("Content-Type: ${if (isWav) "audio/wav" else "audio/mp4"}")
                 line("")
                 stream.write(audio)
                 line("")

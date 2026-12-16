@@ -91,6 +91,20 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var language: String
         get() = prefs.getString("language", "system")!!
         set(value) { prefs.edit().putString("language", value).apply() }
+    var liveStreaming: Boolean
+        get() = prefs.getBoolean("live_streaming", true)
+        set(value) { prefs.edit().putBoolean("live_streaming", value).apply() }
+    var autoStopOnSilence: Boolean
+        get() = prefs.getBoolean("auto_stop_silence", true)
+        set(value) { prefs.edit().putBoolean("auto_stop_silence", value).apply() }
+    var smartTranscription: Boolean
+        get() = prefs.getBoolean("smart_transcription", true)
+        set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }
+    var dictationLanguage: DictationLanguage
+        get() = runCatching {
+            DictationLanguage.valueOf(prefs.getString("dictation_language", DictationLanguage.AUTO.name)!!)
+        }.getOrDefault(DictationLanguage.AUTO)
+        set(value) { prefs.edit().putString("dictation_language", value.name).apply() }
 
     companion object {
         const val HYDROGEN_MODEL = "gemini-4-hydrogen"

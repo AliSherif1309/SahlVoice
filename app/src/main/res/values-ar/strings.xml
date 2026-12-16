@@ -51,7 +51,7 @@
     <string name="record_error">تعذر التسجيل. تحقق من إذن الميكروفون وحاول مجددًا.</string>
     <string name="commit_error">تعذر إدراج النص. أعد المحاولة في هذا الحقل.</string>
     <string name="open_setup">فتح الإعدادات</string>
-    <string name="privacy">يُرسل الصوت وأي مصطلحات استرشادية من القاموس إلى المزوّد المحدد عند إرسال التسجيل أو إعادة المحاولة. إذا تعذّر استخدام Gemini وكان Groq مفعّلًا كبديل، فقد يُرسل الصوت نفسه إلى Groq. قد تُحتسب رسوم على حساب واجهة API. التسجيلات مؤقتة. عند تفعيل السجل، يُحفظ ما يصل إلى ٢٠ نصًا على هذا الجهاز.</string>
+    <string name="privacy">يُرسل الصوت وأي مصطلحات استرشادية من القاموس إلى المزوّد المحدد. في وضع البث المباشر، يُبث الصوت إلى Gemini أثناء التحدث؛ وإلا يُرسل عند الضغط على إرسال أو إعادة المحاولة. إذا تعذّر استخدام Gemini وكان Groq مفعّلًا كبديل، فقد يُرسل الصوت نفسه إلى Groq. قد تُحتسب رسوم على حساب واجهة API. التسجيلات مؤقتة. عند تفعيل السجل، يُحفظ ما يصل إلى ٢٠ نصًا على هذا الجهاز.</string>
     <string name="password_blocked">الإدخال الصوتي معطّل في حقول كلمات المرور.</string>
     <string name="amplitude">مستوى الميكروفون</string>
     <string name="send_recording">إرسال التسجيل</string>
@@ -128,4 +128,15 @@
     <string name="union_voice">الصوت</string>
     <string name="union_empty">لا توجد تطبيقات أخرى من سهل مثبّتة.</string>
     <string name="union_open_failed">تعذّر فتح التطبيق.</string>
+    <string name="live_streaming">النسخ بالبث المباشر (موصى به)</string>
+    <string name="auto_stop_silence">إيقاف تلقائي عند الصمت</string>
+    <string name="smart_transcription">تنظيف ذكي وعلامات ترقيم</string>
+    <string name="dictation_language">لغة الإملاء</string>
+    <string name="lang_auto">تلقائي (العربية والإنجليزية)</string>
+    <string name="lang_ar_eg_en">العربية المصرية + الإنجليزية</string>
+    <string name="lang_ar_en">العربية + الإنجليزية</string>
+    <string name="lang_ar_only">العربية فقط</string>
+    <string name="lang_en_only">الإنجليزية فقط</string>
+    <string name="polishing">جارٍ التحسين...</string>
+    <string name="translating">جارٍ الترجمة...</string>
 </resources>

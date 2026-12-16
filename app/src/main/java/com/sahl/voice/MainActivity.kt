@@ -157,6 +157,21 @@ class MainActivity : Activity() {
         card(R.string.preferences) { box ->
             box.addView(SahlUi.text(this, getString(R.string.default_mode)))
             choices(box, DictationMode.entries.map { getString(it.label) }, prefs.mode.ordinal) { prefs.mode = DictationMode.entries[it] }
+            box.addView(SahlUi.text(this, getString(R.string.dictation_language)))
+            choices(box, DictationLanguage.entries.map { getString(it.label) }, prefs.dictationLanguage.ordinal) {
+                prefs.dictationLanguage = DictationLanguage.entries[it]
+            }
+            fun togglePref(label: Int, initial: Boolean, onToggle: (Boolean) -> Unit) {
+                box.addView(CheckBox(this).apply {
+                    setText(label)
+                    setTextColor(SahlUi.ink(this@MainActivity))
+                    isChecked = initial
+                    setOnCheckedChangeListener { _, checked -> onToggle(checked) }
+                })
+            }
+            togglePref(R.string.live_streaming, prefs.liveStreaming) { prefs.liveStreaming = it }
+            togglePref(R.string.auto_stop_silence, prefs.autoStopOnSilence) { prefs.autoStopOnSilence = it }
+            togglePref(R.string.smart_transcription, prefs.smartTranscription) { prefs.smartTranscription = it }
             box.addView(SahlUi.text(this, getString(R.string.language)))
             val tags = listOf("system", "en", "ar")
             choices(box, listOf(getString(R.string.system),getString(R.string.english),getString(R.string.arabic)), tags.indexOf(prefs.language).coerceAtLeast(0)) {

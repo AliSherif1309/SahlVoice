@@ -74,7 +74,11 @@ internal class GeminiUsageTracker(
 
     companion object {
         private val lock = Any()
-        private val defaultDailyLimits = mapOf(SecurePrefs.HYDROGEN_MODEL to 20, SecurePrefs.DEFAULT_MODEL to 1000)
+        private val defaultDailyLimits = mapOf(
+            SecurePrefs.HYDROGEN_MODEL to 20,
+            SecurePrefs.DEFAULT_MODEL to 1000,
+            GeminiLiveTranscribeClient.MODEL_ID to 300
+        )
         private val pacific = ZoneId.of("America/Los_Angeles")
         private fun dateAt(now: Instant) = now.atZone(pacific).toLocalDate()
 

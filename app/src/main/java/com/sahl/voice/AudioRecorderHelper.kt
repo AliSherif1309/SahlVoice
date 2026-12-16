@@ -31,9 +31,9 @@ class AudioRecorderHelper(private val context: Context) {
             next.apply {
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(24_000)
+                setAudioSamplingRate(16_000)
                 setAudioChannels(1)
-                setAudioEncodingBitRate(32_000)
+                setAudioEncodingBitRate(24_000)
                 setOutputFile(output.absolutePath)
                 prepare()
                 start()
