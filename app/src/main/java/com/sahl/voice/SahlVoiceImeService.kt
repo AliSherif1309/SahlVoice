@@ -32,9 +32,12 @@ internal fun toggleQuickGeminiModel(currentModel: String): String =
 class SahlVoiceImeService : InputMethodService() {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val liveExecutor = Executors.newSingleThreadExecutor()
     private val recorder by lazy { AudioRecorderHelper(this) }
+    private val pcmStreamer by lazy { PcmAudioStreamer(this) }
     private val usage by lazy { GeminiUsageTracker(this) }
     private val geminiClient = GeminiVoiceClient()
+    private val liveClient = GeminiLiveTranscribeClient()
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
     private class StreamCommitError : Exception()
 
@@ -45,6 +48,7 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var cancel: ImageButton
     private lateinit var retry: Button
     private lateinit var status: TextView
+    private lateinit var livePreview: TextView
     private lateinit var modelPill: Button
     private lateinit var timer: TextView
     private lateinit var level: ProgressBar
@@ -62,6 +66,10 @@ class SahlVoiceImeService : InputMethodService() {
         }
     private var busy = false
     private var awaitingSend = false
+    private var liveActive = false
+    private val liveLock = Any()
+    private var liveSession: GeminiLiveTranscribeClient.Session? = null
+    private val preConnectChunks = ArrayDeque<ByteArray>()
     private var cached: File? = null
     private var started = 0L
     @Volatile private var generation = 0
@@ -73,12 +81,28 @@ class SahlVoiceImeService : InputMethodService() {
             if (!recording) return
             val elapsed = (SystemClock.elapsedRealtime() - started) / 1000
             timer.text = String.format(ui.resources.configuration.locales[0], "%02d:%02d", elapsed / 60, elapsed % 60)
-            level.progress = (sqrt(recorder.amplitude() / 32767.0) * 100).toInt()
+            val amp = if (liveActive) pcmStreamer.amplitude() else (sqrt(recorder.amplitude() / 32767.0) * 100).toInt()
+            level.progress = amp
             if (elapsed >= 120) {
                 recording = false
-                try { cached = recorder.stop(); awaitingSend = true; render(R.string.recording_limit) }
-                catch (_: Exception) { recorder.cancel(); render(R.string.record_error) }
-            } else handler.postDelayed(this,150)
+                try {
+                    if (liveActive) {
+                        closeLiveSession()
+                        liveActive = false
+                        cached = pcmStreamer.stop()
+                    } else {
+                        cached = recorder.stop()
+                    }
+                    awaitingSend = true
+                    render(R.string.recording_limit)
+                } catch (_: Exception) {
+                    closeLiveSession()
+                    liveActive = false
+                    pcmStreamer.cancel()
+                    recorder.cancel()
+                    render(R.string.record_error)
+                }
+            } else handler.postDelayed(this, 100)
         }
     }
     private val deleteRepeat = object : Runnable {
@@ -86,7 +110,10 @@ class SahlVoiceImeService : InputMethodService() {
     }
     override fun onCreate() {
         super.onCreate(); prefs = SecurePrefs(this)
-        cacheDir.listFiles()?.filter { it.name.startsWith("dictation-") && it.extension == "m4a" }?.forEach { it.delete() }
+        cacheDir.listFiles()?.filter {
+            (it.name.startsWith("dictation-") && it.extension == "m4a") ||
+                (it.name.startsWith("dictation-live-") && it.extension == "wav")
+        }?.forEach { it.delete() }
     }
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View {
@@ -124,6 +151,14 @@ class SahlVoiceImeService : InputMethodService() {
         }
         statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, -1))
         panel.addView(statusRow)
+        livePreview = SahlUi.text(ui, "", 15f).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.START
+            visibility = View.GONE
+        }
+        panel.addView(livePreview)
         val center = LinearLayout(ui).apply { gravity = android.view.Gravity.CENTER }
         stage = SahlUi.icon(ui,R.drawable.ic_mic,R.string.record) { if (recording) stopAndSend() else begin() }.apply { background = SahlUi.shape(SahlUi.EMERALD,1000f) }
         center.addView(stage,LinearLayout.LayoutParams(SahlUi.dp(ui,76),SahlUi.dp(ui,76)))
@@ -222,6 +257,19 @@ class SahlVoiceImeService : InputMethodService() {
         refreshModelPill()
     }
     private fun openSetup() { resetSession(); startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    private fun shouldUseLiveStreaming(): Boolean =
+        prefs.liveStreaming &&
+            prefs.providerMode != ProviderMode.GROQ_ONLY &&
+            runCatching { prefs.apiKey().isNotBlank() }.getOrDefault(false)
+
+    private fun closeLiveSession() {
+        val session = synchronized(liveLock) {
+            preConnectChunks.clear()
+            liveSession.also { liveSession = null }
+        }
+        session?.close()
+    }
+
     private fun begin() {
         if (blocked) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { render(R.string.permission_needed); openSetup(); return }
@@ -229,6 +277,11 @@ class SahlVoiceImeService : InputMethodService() {
             if (!prefs.hasDictationKey()) { render(R.string.missing_key); openSetup(); return }
         } catch (_: Exception) { render(R.string.storage_error); openSetup(); return }
         resetSession()
+        val token = generation
+        if (shouldUseLiveStreaming()) {
+            beginLive(token)
+            return
+        }
         try {
             recorder.start()
             recording = true
@@ -241,12 +294,208 @@ class SahlVoiceImeService : InputMethodService() {
             render(R.string.record_error)
         }
     }
+
+    private fun beginLive(token: Int) {
+        val geminiKey = runCatching { prefs.apiKey() }.getOrDefault("")
+        val language = prefs.dictationLanguage
+        val smart = prefs.smartTranscription
+        val glossary = prefs.glossary
+        val autoStopMs = if (prefs.autoStopOnSilence) 1_800L else 0L
+
+        liveActive = true
+        try {
+            pcmStreamer.start(autoStopMs, object : PcmAudioStreamer.Callback {
+                override fun onPcmChunk(pcm: ByteArray) {
+                    val active = synchronized(liveLock) {
+                        val s = liveSession
+                        if (s == null && liveActive && preConnectChunks.size < 60) {
+                            preConnectChunks.addLast(pcm.copyOf())
+                        }
+                        s
+                    }
+                    active?.sendAudio(pcm)
+                }
+
+                override fun onAmplitude(level: Int) = Unit
+
+                override fun onSilenceTimeout() {
+                    handler.post {
+                        if (recording && liveActive && token == generation) {
+                            stopAndSend()
+                        }
+                    }
+                }
+
+                override fun onCaptureError() {
+                    handler.post {
+                        if (recording && token == generation) {
+                            resetSession()
+                            render(R.string.record_error)
+                        }
+                    }
+                }
+            })
+            recording = true
+            started = SystemClock.elapsedRealtime()
+            render(R.string.listening)
+            handler.post(tick)
+        } catch (_: Exception) {
+            liveActive = false
+            recording = false
+            pcmStreamer.cancel()
+            render(R.string.record_error)
+            return
+        }
+
+        liveExecutor.submit {
+            val connected = runCatching {
+                liveClient.startSession(
+                    key = geminiKey,
+                    language = language,
+                    smartMode = smart,
+                    glossary = glossary,
+                    usage = usage,
+                    listener = object : GeminiLiveTranscribeClient.Listener {
+                        override fun onTranscriptUpdate(previewText: String) {
+                            handler.post {
+                                if (token == generation && ::livePreview.isInitialized) {
+                                    livePreview.text = previewText
+                                    livePreview.visibility = if (previewText.isNotEmpty()) View.VISIBLE else View.GONE
+                                }
+                            }
+                        }
+
+                        override fun onError(error: VoiceError) {
+                            // Keep local PCM capture running so Stop can fall back cleanly.
+                        }
+                    }
+                )
+            }
+            val session = connected.getOrNull() ?: return@submit
+            val buffered: List<ByteArray>
+            val stillValid: Boolean
+            synchronized(liveLock) {
+                stillValid = token == generation && liveActive
+                if (stillValid) {
+                    liveSession = session
+                    buffered = preConnectChunks.toList()
+                    preConnectChunks.clear()
+                } else {
+                    buffered = emptyList()
+                    preConnectChunks.clear()
+                }
+            }
+            if (!stillValid) {
+                session.close()
+                return@submit
+            }
+            buffered.forEach { session.sendAudio(it) }
+        }
+    }
+
     private fun stopAndSend() {
         handler.removeCallbacks(tick)
         recording = false
+        if (liveActive) {
+            liveActive = false
+            try {
+                cached = pcmStreamer.stop()
+                finishLiveAndSend()
+            } catch (_: Exception) {
+                closeLiveSession()
+                pcmStreamer.cancel()
+                render(R.string.record_error)
+            }
+            return
+        }
         try { cached = recorder.stop(); sendCached() }
         catch (_: Exception) { recorder.cancel(); render(R.string.record_error) }
     }
+
+    private fun finishLiveAndSend() {
+        if (busy || blocked) return
+        val connection = currentInputConnection ?: run { closeLiveSession(); render(R.string.commit_error); return }
+        val file = cached ?: run { closeLiveSession(); return }
+        val session = synchronized(liveLock) {
+            preConnectChunks.clear()
+            liveSession.also { liveSession = null }
+        }
+        if (session == null) {
+            sendCached()
+            return
+        }
+
+        val token = ++generation
+        val selectedMode = mode
+        val providerMode = prefs.providerMode
+        val geminiModel = prefs.model
+        val groqModel = prefs.groqModel
+        val glossary = prefs.glossary
+        awaitingSend = false; busy = true; render(R.string.transcribing)
+
+        job = executor.submit {
+            var streamed = false
+            val response = runCatching {
+                val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
+                val liveOutcome = runCatching { session.finishAndAwait() }
+                val rawTranscript = liveOutcome.getOrElse { error ->
+                    if (error == VoiceError.EmptyTranscript) throw error
+                    // Fall back to batch Gemini / Groq using the locally saved WAV file.
+                    val audio = file.readBytes()
+                    val router = VoiceEngineRouter(
+                        gemini = { m, bytes ->
+                            geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav") { delta ->
+                                commitStreamChunk(token, connection, delta, first = !streamed)
+                                streamed = true
+                            }
+                        },
+                        groq = { m, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary) }
+                    )
+                    return@runCatching router.transcribe(
+                        providerMode, prefs.hasGroqKey(), selectedMode, audio,
+                        hasGeminiKey = geminiKey.isNotBlank(),
+                        hasCommittedGeminiText = { streamed }
+                    )
+                }
+
+                if (selectedMode == DictationMode.CHAT) {
+                    VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
+                } else {
+                    handler.post {
+                        if (token == generation && ::status.isInitialized) {
+                            status.setText(if (selectedMode == DictationMode.TRANSLATE) R.string.translating else R.string.polishing)
+                        }
+                    }
+                    val transformed = runCatching {
+                        geminiClient.streamTextTransform(geminiKey, geminiModel, selectedMode, rawTranscript, glossary, usage) { delta ->
+                            commitStreamChunk(token, connection, delta, first = !streamed)
+                            streamed = true
+                        }
+                    }.getOrElse { error ->
+                        if (streamed || error is StreamCommitError) throw error
+                        val audio = file.readBytes()
+                        val router = VoiceEngineRouter(
+                            gemini = { m, bytes ->
+                                geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav") { delta ->
+                                    commitStreamChunk(token, connection, delta, first = !streamed)
+                                    streamed = true
+                                }
+                            },
+                            groq = { m, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary) }
+                        )
+                        return@runCatching router.transcribe(
+                            providerMode, prefs.hasGroqKey(), selectedMode, audio,
+                            hasGeminiKey = geminiKey.isNotBlank(),
+                            hasCommittedGeminiText = { streamed }
+                        )
+                    }
+                    VoiceTranscript(transformed, VoiceProvider.GEMINI)
+                }
+            }
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response)
+        }
+    }
+
     private fun sendCached() {
         if (busy || blocked) return
         val connection = currentInputConnection ?: run { render(R.string.commit_error); return }
@@ -258,6 +507,7 @@ class SahlVoiceImeService : InputMethodService() {
         val geminiModel = prefs.model
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
+        val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
         job = executor.submit {
@@ -266,7 +516,7 @@ class SahlVoiceImeService : InputMethodService() {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
-                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage) { delta ->
+                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage, mimeType = mimeType) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
                         }
@@ -279,31 +529,45 @@ class SahlVoiceImeService : InputMethodService() {
                     hasCommittedGeminiText = { streamed }
                 )
             }
-            if (token != generation || Thread.currentThread().isInterrupted) return@submit
-            val historyFailed = response.getOrNull()?.let { transcript ->
-                prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
-            } ?: false
-            handler.post {
-                if (!canInsert(token, connection)) return@post
-                busy = false
-                if (streamed || response.isSuccess) {
-                    cached?.delete()
-                    cached = null
-                }
-                response.fold({ transcript ->
-                    if (streamed) showTranscribed(transcript.provider) else {
-                        pendingTranscript = transcript
-                        insertTranscript(connection, transcript)
-                    }
-                    if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
-                }, { error ->
-                    render(when {
-                        streamed -> R.string.partial_transcript
-                        error is StreamCommitError -> R.string.commit_error
-                        else -> SahlUi.error(error)
-                    })
-                })
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response)
+        }
+    }
+
+    private fun deliverTranscriptionResult(
+        token: Int,
+        connection: InputConnection,
+        selectedMode: DictationMode,
+        streamed: Boolean,
+        response: Result<VoiceTranscript>
+    ) {
+        if (token != generation || Thread.currentThread().isInterrupted) return
+        val historyFailed = response.getOrNull()?.let { transcript ->
+            prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
+        } ?: false
+        handler.post {
+            if (!canInsert(token, connection)) return@post
+            busy = false
+            if (::livePreview.isInitialized) {
+                livePreview.text = ""
+                livePreview.visibility = View.GONE
             }
+            if (streamed || response.isSuccess) {
+                cached?.delete()
+                cached = null
+            }
+            response.fold({ transcript ->
+                if (streamed) showTranscribed(transcript.provider) else {
+                    pendingTranscript = transcript
+                    insertTranscript(connection, transcript)
+                }
+                if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
+            }, { error ->
+                render(when {
+                    streamed -> R.string.partial_transcript
+                    error is StreamCommitError -> R.string.commit_error
+                    else -> SahlUi.error(error)
+                })
+            })
         }
     }
 
@@ -353,7 +617,10 @@ class SahlVoiceImeService : InputMethodService() {
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
         generation++; job?.cancel(true); job = null; pendingTranscript = null; busy = false; recording = false; awaitingSend = false
-        handler.removeCallbacks(tick); stopDeleting(); recorder.cancel(); cached?.delete(); cached = null
+        liveActive = false; closeLiveSession()
+        handler.removeCallbacks(tick); stopDeleting()
+        if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
+        pcmStreamer.cancel(); recorder.cancel(); cached?.delete(); cached = null
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode
@@ -370,5 +637,5 @@ class SahlVoiceImeService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) { resetSession(); super.onFinishInputView(finishingInput) }
     override fun onFinishInput() { resetSession(); super.onFinishInput() }
     override fun onWindowHidden() { resetSession(); super.onWindowHidden() }
-    override fun onDestroy() { resetSession(); executor.shutdownNow(); handler.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() { resetSession(); executor.shutdownNow(); liveExecutor.shutdownNow(); handler.removeCallbacksAndMessages(null); super.onDestroy() }
 }

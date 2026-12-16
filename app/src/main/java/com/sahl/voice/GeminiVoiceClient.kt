@@ -34,19 +34,37 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         glossary: String = "",
         streaming: Boolean = false,
         thinkingConfig: Boolean = audio != null,
-        temperature: Boolean = true
+        temperature: Boolean = true,
+        mimeType: String = "audio/mp4",
+        sourceText: String? = null
     ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
         if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw VoiceError.ApiError(400)
         val parts = JSONArray()
         if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
-            .put("mime_type", "audio/mp4").put("data", Base64.getEncoder().encodeToString(audio))))
-        parts.put(JSONObject().put("text", if (audio == null) "Reply with OK." else "Process this audio using the system instruction."))
+            .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
+        parts.put(
+            JSONObject().put(
+                "text",
+                when {
+                    sourceText != null -> sourceText
+                    audio == null -> "Reply with OK."
+                    else -> "Process this audio using the system instruction."
+                }
+            )
+        )
         val generationConfig = JSONObject()
         if (temperature) generationConfig.put("temperature", 0.0)
-        if (audio != null && thinkingConfig) generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (audio == null) "Return only OK." else instruction(mode, glossary)))))
+        if ((audio != null || sourceText != null) && thinkingConfig) {
+            generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        }
+        val systemText = when {
+            sourceText != null -> textInstruction(mode, glossary)
+            audio == null -> "Return only OK."
+            else -> instruction(mode, glossary)
+        }
+        val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
         if (generationConfig.length() > 0) body.put("generationConfig", generationConfig)
         val operation = if (streaming) "streamGenerateContent?alt=sse" else "generateContent"
@@ -58,6 +76,12 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         val terms = GlossaryHints.normalize(glossary)
         return if (terms.isEmpty()) mode.instruction() else
             "${mode.instruction()} Prefer these spellings when the terms are spoken: ${JSONArray(terms)}"
+    }
+
+    private fun textInstruction(mode: DictationMode, glossary: String): String {
+        val terms = GlossaryHints.normalize(glossary)
+        return if (terms.isEmpty()) mode.textTransformInstruction() else
+            "${mode.textTransformInstruction()} Prefer these spellings when relevant: ${JSONArray(terms)}"
     }
 
     fun extract(status: Int, body: String): String {
@@ -147,14 +171,29 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         usage: GeminiUsageTracker, onChunk: (String) -> Unit
     ) = execute(key, model, mode, audio, glossary, usage, onChunk)
 
+    internal fun stream(
+        key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String,
+        usage: GeminiUsageTracker, mimeType: String, onChunk: (String) -> Unit
+    ) = execute(key, model, mode, audio, glossary, usage, onChunk, mimeType = mimeType)
+
+    internal fun streamTextTransform(
+        key: String, model: String, mode: DictationMode, transcript: String, glossary: String,
+        usage: GeminiUsageTracker, onChunk: (String) -> Unit
+    ) = execute(key, model, mode, audio = null, glossary = glossary, usage = usage, onChunk = onChunk, sourceText = transcript)
+
     private fun execute(
         key: String, model: String, mode: DictationMode, audio: ByteArray?, glossary: String,
-        usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?, diagnoseHttp: Boolean = false
+        usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?, diagnoseHttp: Boolean = false,
+        mimeType: String = "audio/mp4", sourceText: String? = null
     ): String {
-        var thinking = audio != null && model !in modelsWithoutThinking
-        var temperature = !diagnoseHttp
+        val hasPayload = audio != null || sourceText != null
+        var thinking = hasPayload && model !in modelsWithoutThinking
+        var temperature = !diagnoseHttp && sourceText == null
         while (true) {
-            val request = request(key, model, mode, audio, glossary, onChunk != null, thinking, temperature)
+            val request = request(
+                key, model, mode, audio, glossary, onChunk != null, thinking, temperature,
+                mimeType = mimeType, sourceText = sourceText
+            )
             var connection: HttpURLConnection? = null
             var counted: GeminiUsageTracker.RequestDay? = null
             var totalTokens: Long? = null
@@ -175,7 +214,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 connection.outputStream.use { it.write(payload) }
                 val status = connection.responseCode
                 if (status !in 200..299) {
-                    if (status == 400 && audio != null) {
+                    if (status == 400 && hasPayload) {
                         if (thinking) {
                             modelsWithoutThinking.add(model)
                             thinking = false

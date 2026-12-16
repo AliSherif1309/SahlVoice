@@ -262,4 +262,27 @@ class GeminiVoiceClientTest {
         fails<VoiceError.NetworkError> { client.readStream(partial.reader().buffered(), chunks::add) {} }
         assertEquals(listOf("partial"), chunks)
     }
+
+    @Test fun wavMimeTypeAndTextTransformBuildExpectedPayloads() {
+        val wavReq = client.request("key", "model", DictationMode.CHAT, byteArrayOf(1, 2), mimeType = "audio/wav")
+        val wavInline = JSONObject(wavReq.body).getJSONArray("contents").getJSONObject(0)
+            .getJSONArray("parts").getJSONObject(0).getJSONObject("inline_data")
+        assertEquals("audio/wav", wavInline.getString("mime_type"))
+
+        val sse = "data: {\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"Please send the update.\"}]}}]}\n\n"
+        lateinit var captured: Connection
+        val transport = GeminiVoiceClient { Connection(it, 200, sse).also { c -> captured = c } }
+        val usage = GeminiUsageTracker(InMemoryVoicePreferences().prefs)
+        val chunks = mutableListOf<String>()
+        val out = transport.streamTextTransform(
+            "key", "gemini-3.5-flash-lite", DictationMode.FORMAL,
+            "ابعت الـ update لو سمحت", "GitHub", usage
+        ) { chunks.add(it) }
+        assertEquals("Please send the update.", out)
+        assertEquals(listOf("Please send the update."), chunks)
+        val sentRoot = JSONObject(captured.output.toString("UTF-8"))
+        val sentText = sentRoot.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text")
+        assertEquals("ابعت الـ update لو سمحت", sentText)
+        assertEquals(0, sentRoot.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getInt("thinkingBudget"))
+    }
 }

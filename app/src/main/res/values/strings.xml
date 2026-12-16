@@ -51,7 +51,7 @@
     <string name="record_error">Recording failed. Check microphone access and try again.</string>
     <string name="commit_error">Text could not be inserted. Retry in this field.</string>
     <string name="open_setup">Open setup</string>
-    <string name="privacy">Audio and any vocabulary hints are sent to the selected provider when you send or retry a recording. If Gemini fails and Groq fallback is enabled, the same audio may be sent to Groq. Your API account may be billed. Recordings are temporary. When history is enabled, up to 20 transcripts are saved on this device.</string>
+    <string name="privacy">Audio and any vocabulary hints are sent to the selected provider. In Live Streaming mode, audio streams to Gemini as you speak; otherwise it is sent when you tap Send or Retry. If Gemini fails and Groq fallback is enabled, the same audio may be sent to Groq. Your API account may be billed. Recordings are temporary. When history is enabled, up to 20 transcripts are saved on this device.</string>
     <string name="password_blocked">Voice input is disabled in password fields.</string>
     <string name="amplitude">Microphone level</string>
     <string name="send_recording">Send recording</string>
@@ -128,4 +128,15 @@
     <string name="union_voice">Voice</string>
     <string name="union_empty">No other Sahl apps installed.</string>
     <string name="union_open_failed">Unable to open this app.</string>
+    <string name="live_streaming">Live streaming transcription (Recommended)</string>
+    <string name="auto_stop_silence">Auto-stop on silence</string>
+    <string name="smart_transcription">Smart cleanup and punctuation</string>
+    <string name="dictation_language">Dictation language</string>
+    <string name="lang_auto">Auto (Arabic and English)</string>
+    <string name="lang_ar_eg_en">Egyptian Arabic + English</string>
+    <string name="lang_ar_en">Arabic + English</string>
+    <string name="lang_ar_only">Arabic only</string>
+    <string name="lang_en_only">English only</string>
+    <string name="polishing">Polishing...</string>
+    <string name="translating">Translating...</string>
 </resources>
