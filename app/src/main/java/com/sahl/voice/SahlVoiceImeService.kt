@@ -357,10 +357,11 @@ class SahlVoiceImeService : InputMethodService() {
                     usage = usage,
                     listener = object : GeminiLiveTranscribeClient.Listener {
                         override fun onTranscriptUpdate(previewText: String) {
+                            val display = if (smart) TranscriptCleaner.removeFillers(previewText) else previewText
                             handler.post {
                                 if (token == generation && ::livePreview.isInitialized) {
-                                    livePreview.text = previewText
-                                    livePreview.visibility = if (previewText.isNotEmpty()) View.VISIBLE else View.GONE
+                                    livePreview.text = display
+                                    livePreview.visibility = if (display.isNotEmpty()) View.VISIBLE else View.GONE
                                 }
                             }
                         }
@@ -431,6 +432,7 @@ class SahlVoiceImeService : InputMethodService() {
         val geminiModel = prefs.model
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
+        val smartCleanup = prefs.smartTranscription
         awaitingSend = false; busy = true; render(R.string.transcribing)
 
         job = executor.submit {
@@ -444,12 +446,12 @@ class SahlVoiceImeService : InputMethodService() {
                     val audio = file.readBytes()
                     val router = VoiceEngineRouter(
                         gemini = { m, bytes ->
-                            geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav") { delta ->
+                            geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav", removeFillers = smartCleanup) { delta ->
                                 commitStreamChunk(token, connection, delta, first = !streamed)
                                 streamed = true
                             }
                         },
-                        groq = { m, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary) }
+                        groq = { m, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary), smartCleanup) }
                     )
                     return@runCatching router.transcribe(
                         providerMode, prefs.hasGroqKey(), selectedMode, audio,
@@ -459,7 +461,7 @@ class SahlVoiceImeService : InputMethodService() {
                 }
 
                 if (selectedMode == DictationMode.CHAT) {
-                    VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
+                    VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
                 } else {
                     handler.post {
                         if (token == generation && ::status.isInitialized) {
@@ -467,7 +469,7 @@ class SahlVoiceImeService : InputMethodService() {
                         }
                     }
                     val transformed = runCatching {
-                        geminiClient.streamTextTransform(geminiKey, geminiModel, selectedMode, rawTranscript, glossary, usage) { delta ->
+                        geminiClient.streamTextTransform(geminiKey, geminiModel, selectedMode, rawTranscript, glossary, usage, removeFillers = smartCleanup) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
                         }
@@ -476,12 +478,12 @@ class SahlVoiceImeService : InputMethodService() {
                         val audio = file.readBytes()
                         val router = VoiceEngineRouter(
                             gemini = { m, bytes ->
-                                geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav") { delta ->
+                                geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav", removeFillers = smartCleanup) { delta ->
                                     commitStreamChunk(token, connection, delta, first = !streamed)
                                     streamed = true
                                 }
                             },
-                            groq = { m, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary) }
+                            groq = { m, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary), smartCleanup) }
                         )
                         return@runCatching router.transcribe(
                             providerMode, prefs.hasGroqKey(), selectedMode, audio,
@@ -507,6 +509,7 @@ class SahlVoiceImeService : InputMethodService() {
         val geminiModel = prefs.model
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
+        val smartCleanup = prefs.smartTranscription
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
@@ -516,12 +519,12 @@ class SahlVoiceImeService : InputMethodService() {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
-                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage, mimeType = mimeType) { delta ->
+                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage, mimeType = mimeType, removeFillers = smartCleanup) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
                         }
                     },
-                    groq = { mode, bytes -> GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary) }
+                    groq = { mode, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary), smartCleanup) }
                 )
                 router.transcribe(
                     providerMode, prefs.hasGroqKey(), selectedMode, audio,
@@ -531,6 +534,11 @@ class SahlVoiceImeService : InputMethodService() {
             }
             deliverTranscriptionResult(token, connection, selectedMode, streamed, response)
         }
+    }
+
+    private fun cleanTranscript(text: String, smartCleanup: Boolean): String {
+        if (!smartCleanup) return text
+        return TranscriptCleaner.removeFillers(text).ifEmpty { throw VoiceError.EmptyTranscript }
     }
 
     private fun deliverTranscriptionResult(

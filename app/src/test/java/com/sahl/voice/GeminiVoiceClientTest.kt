@@ -285,4 +285,24 @@ class GeminiVoiceClientTest {
         assertEquals("ابعت الـ update لو سمحت", sentText)
         assertEquals(0, sentRoot.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getInt("thinkingBudget"))
     }
+
+    @Test fun fillerOmissionRuleIsIncludedByDefaultAndOptional() {
+        for (mode in DictationMode.entries) {
+            val defaultAudio = JSONObject(client.request("key", "model", mode, byteArrayOf(1)).body)
+                .getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+            assertTrue(defaultAudio.contains("Omit vocal hesitation fillers"))
+
+            val verbatimAudio = JSONObject(client.request("key", "model", mode, byteArrayOf(1), removeFillers = false).body)
+                .getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+            assertFalse(verbatimAudio.contains("Omit vocal hesitation fillers"))
+
+            val defaultText = JSONObject(client.request("key", "model", mode, sourceText = "uh hello").body)
+                .getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+            assertTrue(defaultText.contains("Omit vocal hesitation fillers"))
+
+            val verbatimText = JSONObject(client.request("key", "model", mode, sourceText = "uh hello", removeFillers = false).body)
+                .getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+            assertFalse(verbatimText.contains("Omit vocal hesitation fillers"))
+        }
+    }
 }
