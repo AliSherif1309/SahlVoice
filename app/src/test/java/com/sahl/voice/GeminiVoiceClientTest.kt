@@ -75,6 +75,43 @@ class GeminiVoiceClientTest {
         assertTrue(actual.endsWith("""["LIAISON XL","sahl"]"""))
     }
 
+    @Test fun referenceAudioAddsVoiceProfilePartsAndIsolationInstruction() {
+        val ref = byteArrayOf(10, 20, 30)
+        val audio = byteArrayOf(40, 50, 60)
+        val request = client.request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = audio,
+            referenceAudio = ref,
+            foregroundOnly = true
+        )
+        val root = JSONObject(request.body)
+        val parts = root.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals(4, parts.length())
+        assertTrue(parts.getJSONObject(0).getString("text").contains("Reference voice sample"))
+        assertArrayEquals(ref, Base64.getDecoder().decode(parts.getJSONObject(1).getJSONObject("inline_data").getString("data")))
+        assertTrue(parts.getJSONObject(2).getString("text").contains("Dictation audio"))
+        assertArrayEquals(audio, Base64.getDecoder().decode(parts.getJSONObject(3).getJSONObject("inline_data").getString("data")))
+        val prompt = root.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Transcribe ONLY speech spoken by the primary speaker"))
+    }
+
+    @Test fun foregroundOnlyWithoutProfileAddsClosestSpeakerRule() {
+        val request = client.request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = byteArrayOf(1, 2, 3),
+            foregroundOnly = true
+        )
+        val root = JSONObject(request.body)
+        val parts = root.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals(2, parts.length())
+        val prompt = root.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Transcribe only the closest foreground speaker"))
+    }
+
     @Test fun modelCannotInjectUrlOrQuery() {
         listOf("bad?key=x","../other","bad/model", "").forEach { model -> fails<VoiceError.ApiError> { client.request("secret",model,DictationMode.CHAT) } }
         fails<VoiceError.MissingApiKey> { client.request(" ","model",DictationMode.CHAT) }
