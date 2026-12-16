@@ -30,7 +30,11 @@ internal class PcmAudioStreamer(private val context: Context) {
     @Volatile private var currentLevel = 0
 
     @SuppressLint("MissingPermission")
-    fun start(autoStopSilenceMs: Long, callback: Callback): File {
+    fun start(autoStopSilenceMs: Long, callback: Callback): File =
+        start(autoStopSilenceMs, useBeamforming = false, callback = callback)
+
+    @SuppressLint("MissingPermission")
+    fun start(autoStopSilenceMs: Long, useBeamforming: Boolean = false, callback: Callback): File {
         cancel()
         val output = File.createTempFile("dictation-live-", ".wav", context.cacheDir)
         wavFile = output
@@ -38,7 +42,7 @@ internal class PcmAudioStreamer(private val context: Context) {
             .coerceAtLeast(CHUNK_BYTES * 4)
         val bufferSize = (minBuffer * 2).coerceAtLeast(CHUNK_BYTES * 4)
 
-        val audioRecord = createAudioRecord(bufferSize)
+        val audioRecord = createAudioRecord(bufferSize, useBeamforming)
         record = audioRecord
         val sessionId = audioRecord.audioSessionId
         if (NoiseSuppressor.isAvailable()) {
@@ -159,34 +163,38 @@ internal class PcmAudioStreamer(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(bufferSize: Int): AudioRecord {
+    private fun createAudioRecord(bufferSize: Int, useBeamforming: Boolean): AudioRecord {
         val format = AudioFormat.Builder()
             .setEncoding(AUDIO_FORMAT)
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(CHANNEL_CONFIG)
             .build()
-        val voiceRec = runCatching {
-            AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufferSize)
-                .build()
-        }.getOrNull()
-        if (voiceRec != null && voiceRec.state == AudioRecord.STATE_INITIALIZED) {
-            return voiceRec
+        val sources = if (useBeamforming) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
         }
-        voiceRec?.release()
-
-        val mic = AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.MIC)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferSize)
-            .build()
-        if (mic.state != AudioRecord.STATE_INITIALIZED) {
-            mic.release()
-            throw IllegalStateException("AudioRecord initialization failed")
+        for (source in sources) {
+            val candidate = runCatching {
+                AudioRecord.Builder()
+                    .setAudioSource(source)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+            }.getOrNull()
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                return candidate
+            }
+            candidate?.release()
         }
-        return mic
+        throw IllegalStateException("AudioRecord initialization failed")
     }
 
     companion object {

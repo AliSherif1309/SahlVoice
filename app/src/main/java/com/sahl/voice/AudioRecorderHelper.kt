@@ -9,7 +9,7 @@ class AudioRecorderHelper(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     @Suppress("DEPRECATION")
-    fun start(): File {
+    fun start(useBeamforming: Boolean = false): File {
         cancel()
         val output = File.createTempFile("dictation-", ".m4a", context.cacheDir)
         file = output
@@ -18,16 +18,36 @@ class AudioRecorderHelper(private val context: Context) {
             recorder = next
             return next
         }
+        val sources = if (useBeamforming) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
         try {
-            val speechRecorder = newRecorder()
-            val next = try {
-                speechRecorder.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                speechRecorder
-            } catch (_: Exception) {
-                recorder = null
-                speechRecorder.release()
-                newRecorder().apply { setAudioSource(MediaRecorder.AudioSource.MIC) }
+            var configured: MediaRecorder? = null
+            for (source in sources) {
+                val candidate = newRecorder()
+                val ok = try {
+                    candidate.setAudioSource(source)
+                    true
+                } catch (_: Exception) {
+                    recorder = null
+                    candidate.release()
+                    false
+                }
+                if (ok) {
+                    configured = candidate
+                    break
+                }
             }
+            val next = configured ?: error("Unable to configure audio source")
             next.apply {
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)

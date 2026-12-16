@@ -105,6 +105,12 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
             DictationLanguage.valueOf(prefs.getString("dictation_language", DictationLanguage.AUTO.name)!!)
         }.getOrDefault(DictationLanguage.AUTO)
         set(value) { prefs.edit().putString("dictation_language", value.name).apply() }
+    var myVoiceOnly: Boolean
+        get() = prefs.getBoolean("my_voice_only", false)
+        set(value) { prefs.edit().putBoolean("my_voice_only", value).apply() }
+    var voiceProfileDurationSec: Int
+        get() = prefs.getInt("voice_profile_duration_sec", 0)
+        set(value) { prefs.edit().putInt("voice_profile_duration_sec", value).apply() }
 
     companion object {
         const val HYDROGEN_MODEL = "gemini-4-hydrogen"

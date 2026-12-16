@@ -69,6 +69,16 @@ class MainActivity : Activity() {
     private lateinit var result: TextView
     private lateinit var keyStatus: TextView
     private lateinit var test: Button
+    private lateinit var headerBadge: TextView
+    private lateinit var myVoiceToggle: Switch
+    private lateinit var voiceProfileTitle: TextView
+    private lateinit var voiceProfileIcon: TextView
+    private lateinit var voiceProfileRecordBtn: Button
+    private lateinit var voiceProfileDeleteBtn: Button
+    private val voiceProfile by lazy { VoiceProfileStore(this) }
+    private var enrollDialog: Dialog? = null
+    private var enrollRecorder: AudioRecorderHelper? = null
+    private val enrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var back: Any? = null
     override fun attachBaseContext(newBase: Context) { super.attachBaseContext(SahlUi.localized(newBase)) }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,22 +90,62 @@ class MainActivity : Activity() {
         waitingForInstallPermission = savedInstanceState?.getBoolean("waiting_for_install_permission") == true
         SahlUi.edgeToEdge(this)
         val page = SahlUi.column(this).apply { setBackgroundColor(SahlUi.surface(this@MainActivity)) }
-        fun heading(id: Int) { page.addView(SahlUi.text(this, getString(id), 22f)) }
         fun card(id: Int, content: (LinearLayout) -> Unit) {
             val card = SahlUi.column(this).apply {
                 background = cardBackground()
+                val pad = SahlUi.dp(this@MainActivity, 16)
+                setPadding(pad, SahlUi.dp(this@MainActivity, 14), pad, SahlUi.dp(this@MainActivity, 14))
             }
-            card.addView(SahlUi.text(this, getString(id), 20f)); content(card)
-            page.addView(card, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = SahlUi.dp(this@MainActivity,16) })
+            card.addView(SahlUi.sectionLabel(this, getString(id)))
+            content(card)
+            page.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
         }
-        heading(R.string.app_name); page.addView(SahlUi.text(this, getString(R.string.intro)))
-        result = SahlUi.text(this, "").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, SahlUi.dp(this@MainActivity, 4), 0, SahlUi.dp(this@MainActivity, 8))
+        }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 24f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        })
+        titleCol.addView(TextView(this).apply {
+            text = getString(R.string.studio_tagline)
+            textSize = 13f
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        })
+        headerBadge = SahlUi.badge(this, getString(R.string.status_needed), 0x26D4A359, SahlUi.GOLD, 0x4DD4A359)
+        headerRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 8) })
+        headerRow.addView(headerBadge, LinearLayout.LayoutParams(-2, -2))
+        page.addView(headerRow)
+
+        result = SahlUi.text(this, "", 13.5f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         page.addView(result)
+
+        val myVoiceCard = SahlUi.column(this).apply {
+            background = cardBackground()
+            val pad = SahlUi.dp(this@MainActivity, 16)
+            setPadding(pad, SahlUi.dp(this@MainActivity, 14), pad, SahlUi.dp(this@MainActivity, 14))
+        }
+        myVoiceCard(myVoiceCard)
+        page.addView(myVoiceCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
+
         card(R.string.setup) { box ->
+            val gap = SahlUi.dp(this, 8)
             microphone = SahlUi.button(this, "") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10) }
             enabled = SahlUi.button(this, "") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
             active = SahlUi.button(this, "") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
-            box.addView(microphone); box.addView(enabled); box.addView(active)
+            box.addView(microphone, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+            box.addView(enabled, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+            box.addView(active, LinearLayout.LayoutParams(-1, -2))
         }
         card(R.string.updates, ::updatesCard)
         card(R.string.api_configuration) { box ->
@@ -155,44 +205,60 @@ class MainActivity : Activity() {
         card(R.string.groq_configuration, ::groqSettings)
         card(R.string.custom_glossary, ::glossarySettings)
         card(R.string.preferences) { box ->
-            box.addView(SahlUi.text(this, getString(R.string.default_mode)))
-            choices(box, DictationMode.entries.map { getString(it.label) }, prefs.mode.ordinal) { prefs.mode = DictationMode.entries[it] }
-            box.addView(SahlUi.text(this, getString(R.string.dictation_language)))
+            val gap = SahlUi.dp(this, 8)
+            box.addView(SahlUi.text(this, getString(R.string.default_mode), 14f))
+            box.addView(
+                SahlUi.segmentedControl(this, DictationMode.entries.map { getString(it.label) }, prefs.mode.ordinal) {
+                    prefs.mode = DictationMode.entries[it]
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap }
+            )
+            box.addView(SahlUi.text(this, getString(R.string.dictation_language), 14f))
             choices(box, DictationLanguage.entries.map { getString(it.label) }, prefs.dictationLanguage.ordinal) {
                 prefs.dictationLanguage = DictationLanguage.entries[it]
             }
-            fun togglePref(label: Int, initial: Boolean, onToggle: (Boolean) -> Unit) {
-                box.addView(CheckBox(this).apply {
-                    setText(label)
-                    setTextColor(SahlUi.ink(this@MainActivity))
-                    isChecked = initial
-                    setOnCheckedChangeListener { _, checked -> onToggle(checked) }
-                })
+            box.addView(SahlUi.divider(this))
+            val (liveRow, _) = SahlUi.switchRow(this, getString(R.string.live_streaming), getString(R.string.live_streaming_desc), prefs.liveStreaming) {
+                prefs.liveStreaming = it
             }
-            togglePref(R.string.live_streaming, prefs.liveStreaming) { prefs.liveStreaming = it }
-            togglePref(R.string.auto_stop_silence, prefs.autoStopOnSilence) { prefs.autoStopOnSilence = it }
-            togglePref(R.string.smart_transcription, prefs.smartTranscription) { prefs.smartTranscription = it }
-            box.addView(SahlUi.text(this, getString(R.string.language)))
+            box.addView(liveRow)
+            box.addView(SahlUi.divider(this))
+            val (autoStopRow, _) = SahlUi.switchRow(this, getString(R.string.auto_stop_silence), getString(R.string.auto_stop_silence_desc), prefs.autoStopOnSilence) {
+                prefs.autoStopOnSilence = it
+            }
+            box.addView(autoStopRow)
+            box.addView(SahlUi.divider(this))
+            val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
+                prefs.smartTranscription = it
+            }
+            box.addView(smartRow)
+            box.addView(SahlUi.divider(this))
+            box.addView(SahlUi.text(this, getString(R.string.language), 14f))
             val tags = listOf("system", "en", "ar")
-            choices(box, listOf(getString(R.string.system),getString(R.string.english),getString(R.string.arabic)), tags.indexOf(prefs.language).coerceAtLeast(0)) {
-                if (prefs.language != tags[it]) { prefs.language = tags[it]; recreate() }
-            }
+            box.addView(
+                SahlUi.segmentedControl(
+                    this,
+                    listOf(getString(R.string.system), getString(R.string.english), getString(R.string.arabic)),
+                    tags.indexOf(prefs.language).coerceAtLeast(0)
+                ) {
+                    if (prefs.language != tags[it]) { prefs.language = tags[it]; recreate() }
+                }
+            )
         }
         card(R.string.recent_dictations) { box ->
-            val save = CheckBox(this).apply {
-                setText(R.string.save_history)
-                setTextColor(SahlUi.ink(this@MainActivity))
-                isChecked = prefs.saveHistory
-                setOnCheckedChangeListener { _, checked -> prefs.saveHistory = checked }
+            val (saveRow, _) = SahlUi.switchRow(this, getString(R.string.save_history), getString(R.string.save_history_desc), prefs.saveHistory) {
+                prefs.saveHistory = it
             }
-            box.addView(save)
+            box.addView(saveRow)
             historyList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             box.addView(historyList)
             clearHistory = SahlUi.button(this, getString(R.string.clear_all_dictations)) { confirmClearHistory() }
             clearHistory.visibility = View.GONE
             box.addView(clearHistory)
         }
-        page.addView(SahlUi.text(this,getString(R.string.privacy),14f))
+        page.addView(SahlUi.text(this, getString(R.string.privacy), 13f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+        })
         card(R.string.union_title, ::unionCard)
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         setContentView(scroll)
@@ -290,8 +356,245 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun cardBackground() =
-        SahlUi.shape(if (SahlUi.dark(this)) 0xFF172820.toInt() else Color.WHITE)
+    private fun cardBackground() = SahlUi.cardShape(this, 18)
+
+    private fun myVoiceCard(box: LinearLayout) {
+        val gap = SahlUi.dp(this, 10)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
+            text = getString(R.string.my_voice_only)
+            textSize = 16.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        })
+        titleRow.addView(
+            SahlUi.badge(this, getString(R.string.voiceprint_badge), 0x28D4A359, SahlUi.GOLD, 0x4DD4A359),
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 8) }
+        )
+        titleBlock.addView(titleRow)
+        titleBlock.addView(TextView(this).apply {
+            text = getString(R.string.my_voice_only_subtitle)
+            textSize = 12.5f
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+            setPadding(0, SahlUi.dp(this@MainActivity, 2), 0, 0)
+        })
+        myVoiceToggle = Switch(this).apply {
+            isChecked = prefs.myVoiceOnly
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(SahlUi.EMERALD, if (SahlUi.dark(this@MainActivity)) 0xFF33413D.toInt() else 0xFFB8C9C3.toInt())
+            )
+            setOnCheckedChangeListener { _, checked -> prefs.myVoiceOnly = checked }
+        }
+        header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+        header.addView(myVoiceToggle, LinearLayout.LayoutParams(-2, -2))
+        box.addView(header)
+
+        val profileStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = SahlUi.subShape(this@MainActivity, 12)
+            val pad = SahlUi.dp(this@MainActivity, 10)
+            setPadding(pad, pad, pad, pad)
+        }
+        voiceProfileIcon = TextView(this).apply {
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = SahlUi.shape(0x2610B981, SahlUi.dpF(this@MainActivity, 8))
+        }
+        voiceProfileTitle = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(SahlUi.ink(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        }
+        voiceProfileRecordBtn = SahlUi.button(this, "") { startVoiceEnrollment() }.apply {
+            textSize = 12.5f
+            minHeight = SahlUi.dp(this@MainActivity, 36)
+            minimumHeight = SahlUi.dp(this@MainActivity, 36)
+            setPaddingRelative(SahlUi.dp(this@MainActivity, 10), 0, SahlUi.dp(this@MainActivity, 10), 0)
+        }
+        voiceProfileDeleteBtn = SahlUi.button(this, getString(R.string.delete_voice_sample)) {
+            voiceProfile.delete(prefs)
+            refreshVoiceProfileCard()
+            show(R.string.voice_sample_deleted)
+        }.apply {
+            textSize = 12.5f
+            minHeight = SahlUi.dp(this@MainActivity, 36)
+            minimumHeight = SahlUi.dp(this@MainActivity, 36)
+            setPaddingRelative(SahlUi.dp(this@MainActivity, 10), 0, SahlUi.dp(this@MainActivity, 10), 0)
+        }
+        profileStrip.addView(voiceProfileIcon, LinearLayout.LayoutParams(SahlUi.dp(this, 28), SahlUi.dp(this, 28)).apply { marginEnd = gap })
+        profileStrip.addView(voiceProfileTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 8) })
+        profileStrip.addView(voiceProfileRecordBtn, LinearLayout.LayoutParams(-2, -2))
+        profileStrip.addView(voiceProfileDeleteBtn, LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 6) })
+        box.addView(profileStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 12) })
+        refreshVoiceProfileCard()
+    }
+
+    private fun refreshVoiceProfileCard() {
+        if (!::voiceProfileTitle.isInitialized) return
+        myVoiceToggle.isChecked = prefs.myVoiceOnly
+        val enrolled = voiceProfile.hasProfile()
+        if (enrolled) {
+            val sec = prefs.voiceProfileDurationSec.coerceAtLeast(2)
+            voiceProfileIcon.text = "✓"
+            voiceProfileIcon.setTextColor(SahlUi.EMERALD_BRIGHT)
+            voiceProfileIcon.background = SahlUi.shape(0x2610B981, SahlUi.dpF(this, 8))
+            voiceProfileTitle.text = getString(R.string.voice_profile_active, sec)
+            voiceProfileRecordBtn.text = getString(R.string.rerecord_voice_sample)
+            voiceProfileDeleteBtn.visibility = View.VISIBLE
+        } else {
+            voiceProfileIcon.text = "🎙"
+            voiceProfileIcon.setTextColor(SahlUi.GOLD)
+            voiceProfileIcon.background = SahlUi.shape(0x26D4A359, SahlUi.dpF(this, 8))
+            voiceProfileTitle.text = getString(R.string.voice_profile_missing)
+            voiceProfileRecordBtn.text = getString(R.string.record_voice_sample)
+            voiceProfileDeleteBtn.visibility = View.GONE
+        }
+    }
+
+    private fun startVoiceEnrollment() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_SAMPLE_PERMISSION)
+            return
+        }
+        showVoiceEnrollmentDialog()
+    }
+
+    private fun showVoiceEnrollmentDialog() {
+        enrollDialog?.dismiss()
+        val dialog = Dialog(this)
+        enrollDialog = dialog
+        val sheet = SahlUi.column(this).apply {
+            background = cardBackground()
+            layoutDirection = resources.configuration.layoutDirection
+            val pad = SahlUi.dp(this@MainActivity, 18)
+            setPadding(pad, pad, pad, pad)
+        }
+        sheet.addView(TextView(this).apply {
+            text = getString(R.string.voice_sample_title)
+            textSize = 19f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        })
+        sheet.addView(SahlUi.text(this, getString(R.string.voice_sample_prompt), 14f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            setPadding(0, SahlUi.dp(this@MainActivity, 8), 0, SahlUi.dp(this@MainActivity, 10))
+        })
+        val equalizer = EqualizerView(this)
+        sheet.addView(equalizer, LinearLayout.LayoutParams(-1, SahlUi.dp(this, 40)).apply {
+            bottomMargin = SahlUi.dp(this@MainActivity, 8)
+        })
+        val statusLabel = SahlUi.text(this, getString(R.string.voice_sample_ready_hint), 13.5f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(SahlUi.ink(this@MainActivity))
+        }
+        sheet.addView(statusLabel)
+
+        var recordingSample = false
+        var startedAt = 0L
+        val actionBtn = SahlUi.primaryButton(this, getString(R.string.start_recording)) {}
+        val cancelBtn = SahlUi.button(this, getString(R.string.cancel)) { dialog.dismiss() }
+
+        fun stopAndSaveSample() {
+            if (!recordingSample) return
+            recordingSample = false
+            enrollHandler.removeCallbacksAndMessages(null)
+            equalizer.setActive(false)
+            val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - startedAt) / 1000L).toInt()
+            val file = runCatching { enrollRecorder?.stop() }.getOrNull()
+            enrollRecorder = null
+            if (file == null || elapsedSec < 2) {
+                file?.delete()
+                statusLabel.text = getString(R.string.voice_sample_too_short)
+                actionBtn.text = getString(R.string.start_recording)
+                return
+            }
+            if (voiceProfile.saveFrom(file, elapsedSec, prefs)) {
+                prefs.myVoiceOnly = true
+                refreshVoiceProfileCard()
+                show(R.string.voice_sample_saved)
+                dialog.dismiss()
+            } else {
+                statusLabel.text = getString(R.string.record_error)
+                actionBtn.text = getString(R.string.start_recording)
+            }
+        }
+
+        val ticker = object : Runnable {
+            override fun run() {
+                if (!recordingSample) return
+                val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - startedAt) / 1000L).toInt()
+                statusLabel.text = getString(R.string.voice_sample_recording, elapsedSec.coerceAtMost(8))
+                val amp = ((kotlin.math.sqrt((enrollRecorder?.amplitude() ?: 0) / 32767.0)) * 100).toInt()
+                equalizer.setLevel(amp)
+                if (elapsedSec >= 8) {
+                    stopAndSaveSample()
+                } else {
+                    enrollHandler.postDelayed(this, 100)
+                }
+            }
+        }
+
+        actionBtn.setOnClickListener {
+            if (!recordingSample) {
+                val helper = AudioRecorderHelper(this)
+                enrollRecorder = helper
+                try {
+                    helper.start(useBeamforming = true)
+                    recordingSample = true
+                    startedAt = android.os.SystemClock.elapsedRealtime()
+                    equalizer.setActive(true)
+                    actionBtn.text = getString(R.string.stop_and_save)
+                    enrollHandler.post(ticker)
+                } catch (_: Exception) {
+                    helper.cancel()
+                    enrollRecorder = null
+                    statusLabel.text = getString(R.string.record_error)
+                }
+            } else {
+                stopAndSaveSample()
+            }
+        }
+
+        sheet.addView(actionBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 10) })
+        sheet.addView(cancelBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 8) })
+
+        dialog.setOnDismissListener {
+            recordingSample = false
+            enrollHandler.removeCallbacksAndMessages(null)
+            enrollRecorder?.cancel()
+            enrollRecorder = null
+            if (enrollDialog === dialog) enrollDialog = null
+        }
+        dialog.setContentView(sheet)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(-1, -2)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == VOICE_SAMPLE_PERMISSION && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            showVoiceEnrollmentDialog()
+        }
+    }
 
     private fun updatesCard(box: LinearLayout) {
         box.addView(SahlUi.text(this, getString(R.string.update_current_version, BuildConfig.VERSION_NAME)))
@@ -739,12 +1042,24 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         fun status(label: Int, ready: Boolean) = getString(R.string.check_item,getString(label),getString(if (ready) R.string.status_ready else R.string.status_needed))
-        microphone.text = status(R.string.microphone, checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val manager = getSystemService(InputMethodManager::class.java)
-        enabled.text = status(R.string.enable_keyboard, manager.enabledInputMethodList.any { it.packageName == packageName })
-        active.text = status(R.string.switch_keyboard, Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.let {
+        val hasImeEnabled = manager.enabledInputMethodList.any { it.packageName == packageName }
+        val hasImeActive = Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.let {
             android.content.ComponentName.unflattenFromString(it)?.packageName == packageName
-        } == true)
+        } == true
+        microphone.text = status(R.string.microphone, hasMic)
+        enabled.text = status(R.string.enable_keyboard, hasImeEnabled)
+        active.text = status(R.string.switch_keyboard, hasImeActive)
+        val allReady = hasMic && hasImeEnabled && hasImeActive && runCatching { prefs.hasDictationKey() }.getOrDefault(false)
+        headerBadge.text = if (allReady) "● ${getString(R.string.status_ready)}" else getString(R.string.status_needed)
+        headerBadge.setTextColor(if (allReady) SahlUi.EMERALD_BRIGHT else SahlUi.GOLD)
+        headerBadge.background = SahlUi.pillShape(
+            if (allReady) 0x2610B981 else 0x26D4A359,
+            if (allReady) 0x4D10B981 else 0x4DD4A359,
+            SahlUi.dp(this, 1).coerceAtLeast(1)
+        )
+        refreshVoiceProfileCard()
         refreshKeyStatus()
         refreshUnion()
         usageTick.run()
@@ -756,6 +1071,9 @@ class MainActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
+        enrollHandler.removeCallbacksAndMessages(null)
+        enrollRecorder?.cancel()
+        enrollDialog?.dismiss()
         if (Build.VERSION.SDK_INT >= 33) back?.let { Back33.unregister(this,it) }
         updateExecutor.shutdownNow()
         executor.shutdownNow(); historyExecutor.shutdown(); super.onDestroy()
@@ -764,6 +1082,7 @@ class MainActivity : Activity() {
     private companion object {
         const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
         const val UPDATE_INSTALL_PERMISSION = 11
+        const val VOICE_SAMPLE_PERMISSION = 12
     }
 }
 

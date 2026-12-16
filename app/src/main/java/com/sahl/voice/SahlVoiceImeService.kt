@@ -38,6 +38,7 @@ class SahlVoiceImeService : InputMethodService() {
     private val usage by lazy { GeminiUsageTracker(this) }
     private val geminiClient = GeminiVoiceClient()
     private val liveClient = GeminiLiveTranscribeClient()
+    private val voiceProfile by lazy { VoiceProfileStore(this) }
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
     private class StreamCommitError : Exception()
 
@@ -49,9 +50,10 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var retry: Button
     private lateinit var status: TextView
     private lateinit var livePreview: TextView
+    private lateinit var myVoicePill: Button
     private lateinit var modelPill: Button
     private lateinit var timer: TextView
-    private lateinit var level: ProgressBar
+    private lateinit var level: EqualizerView
     private val modes = mutableListOf<Button>()
     private var mode = DictationMode.CHAT
     private var inputRoot: View? = null
@@ -82,7 +84,7 @@ class SahlVoiceImeService : InputMethodService() {
             val elapsed = (SystemClock.elapsedRealtime() - started) / 1000
             timer.text = String.format(ui.resources.configuration.locales[0], "%02d:%02d", elapsed / 60, elapsed % 60)
             val amp = if (liveActive) pcmStreamer.amplitude() else (sqrt(recorder.amplitude() / 32767.0) * 100).toInt()
-            level.progress = amp
+            level.setLevel(amp)
             if (elapsed >= 120) {
                 recording = false
                 try {
@@ -119,25 +121,65 @@ class SahlVoiceImeService : InputMethodService() {
     override fun onCreateInputView(): View {
         ui = SahlUi.localized(this)
         mode = prefs.mode
-        val panel = SahlUi.column(ui).apply { setBackgroundColor(SahlUi.surface(ui)); layoutDirection = ui.resources.configuration.layoutDirection }
+        val panel = SahlUi.column(ui).apply {
+            setBackgroundColor(SahlUi.surface(ui))
+            layoutDirection = ui.resources.configuration.layoutDirection
+        }
         inputRoot?.keepScreenOn = false
         inputRoot = panel
         panel.keepScreenOn = recording
-        val strip = LinearLayout(ui)
+        val strip = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = SahlUi.subShape(ui, 12)
+            val pad = SahlUi.dp(ui, 4)
+            setPadding(pad, pad, pad, pad)
+        }
         modes.clear()
         DictationMode.entries.forEach { value ->
-            val pill = SahlUi.button(ui,getStringFromUi(value.label)) { mode = value; updateModes() }
-            modes.add(pill); strip.addView(pill, LinearLayout.LayoutParams(0,SahlUi.dp(ui,48),1f))
+            val pill = Button(ui).apply {
+                text = getStringFromUi(value.label)
+                isAllCaps = false
+                textSize = 13f
+                backgroundTintList = null
+                minHeight = SahlUi.dp(ui, 38)
+                minimumHeight = SahlUi.dp(ui, 38)
+                setPadding(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
+                setOnClickListener { mode = value; updateModes() }
+            }
+            modes.add(pill)
+            strip.addView(pill, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 38), 1f))
         }
-        panel.addView(strip); updateModes()
-        status = SahlUi.text(ui,getStringFromUi(R.string.idle)).apply { gravity = android.view.Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        panel.addView(strip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
+        updateModes()
+        status = SahlUi.text(ui, getStringFromUi(R.string.idle), 13.5f).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setTextColor(SahlUi.mutedInk(ui))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val statusRow = LinearLayout(ui).apply { gravity = Gravity.CENTER_VERTICAL }
         statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        modelPill = Button(ui).apply {
-            textSize = 13f
+        myVoicePill = Button(ui).apply {
+            textSize = 12f
             isAllCaps = false
-            minHeight = 0
-            minimumHeight = 0
+            minHeight = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
+            val inset = SahlUi.dp(ui, 10)
+            setPaddingRelative(inset, 0, inset, 0)
+            backgroundTintList = null
+            setOnClickListener {
+                if (!recording && !busy) {
+                    prefs.myVoiceOnly = !prefs.myVoiceOnly
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    refreshMyVoicePill()
+                }
+            }
+        }
+        statusRow.addView(myVoicePill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)).apply { marginEnd = SahlUi.dp(ui, 6) })
+        modelPill = Button(ui).apply {
+            textSize = 12f
+            isAllCaps = false
+            minHeight = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
             val inset = SahlUi.dp(ui, 10)
             setPaddingRelative(inset, 0, inset, 0)
             backgroundTintList = null
@@ -149,8 +191,8 @@ class SahlVoiceImeService : InputMethodService() {
                 }
             }
         }
-        statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, -1))
-        panel.addView(statusRow)
+        statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)))
+        panel.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
         livePreview = SahlUi.text(ui, "", 15f).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -159,42 +201,58 @@ class SahlVoiceImeService : InputMethodService() {
             visibility = View.GONE
         }
         panel.addView(livePreview)
-        val center = LinearLayout(ui).apply { gravity = android.view.Gravity.CENTER }
-        stage = SahlUi.icon(ui,R.drawable.ic_mic,R.string.record) { if (recording) stopAndSend() else begin() }.apply { background = SahlUi.shape(SahlUi.EMERALD,1000f) }
-        center.addView(stage,LinearLayout.LayoutParams(SahlUi.dp(ui,76),SahlUi.dp(ui,76)))
-        cancel = SahlUi.icon(ui,R.drawable.ic_cancel,R.string.cancel) { resetSession(); render(R.string.idle) }
-        center.addView(cancel,LinearLayout.LayoutParams(SahlUi.dp(ui,48),SahlUi.dp(ui,48)).apply { marginStart = SahlUi.dp(ui,16) })
-        panel.addView(center)
-        timer = SahlUi.text(ui, "").apply { gravity = android.view.Gravity.CENTER }; panel.addView(timer)
-        level = ProgressBar(ui,null,android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progressTintList = android.content.res.ColorStateList.valueOf(SahlUi.GOLD); contentDescription = getStringFromUi(R.string.amplitude)
-        }; panel.addView(level,LinearLayout.LayoutParams(-1,SahlUi.dp(ui,4)))
-        retry = SahlUi.button(ui,getStringFromUi(R.string.retry)) { sendCached() }; panel.addView(retry)
-        val utilities = LinearLayout(ui)
-        fun utility(icon: Int, label: Int, action: () -> Unit): ImageButton {
-            return SahlUi.icon(ui,icon,label,action).also { utilities.addView(it,LinearLayout.LayoutParams(0,SahlUi.dp(ui,48),1f)) }
+        level = EqualizerView(ui).apply {
+            contentDescription = getStringFromUi(R.string.amplitude)
         }
-        utility(R.drawable.ic_globe,R.string.switch_keyboard) {
+        panel.addView(level, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 32)).apply { bottomMargin = SahlUi.dp(ui, 4) })
+        val center = LinearLayout(ui).apply { gravity = Gravity.CENTER_VERTICAL }
+        val globeBtn = SahlUi.icon(ui, R.drawable.ic_globe, R.string.switch_keyboard) {
             val manager = getSystemService(InputMethodManager::class.java)
             @Suppress("DEPRECATION")
             val switched = if (Build.VERSION.SDK_INT >= 28) switchToNextInputMethod(false)
-                else window.window?.attributes?.token?.let { manager.switchToNextInputMethod(it,false) } ?: false
+            else window.window?.attributes?.token?.let { manager.switchToNextInputMethod(it, false) } ?: false
             if (!switched) manager.showInputMethodPicker()
         }
-        utility(R.drawable.ic_space,R.string.space) { currentInputConnection?.commitText(" ",1) }
-        utility(R.drawable.ic_newline,R.string.newline) { currentInputConnection?.commitText("\n",1) }
-        utility(R.drawable.ic_backspace,R.string.backspace) { deleteOnce() }.apply {
-            setOnTouchListener { view,event ->
-                when(event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat,400); true }
+        val micWrap = LinearLayout(ui).apply { gravity = Gravity.CENTER }
+        stage = SahlUi.icon(ui, R.drawable.ic_mic, R.string.record) { if (recording) stopAndSend() else begin() }.apply {
+            background = SahlUi.shape(SahlUi.EMERALD, 1000f)
+        }
+        micWrap.addView(stage, LinearLayout.LayoutParams(SahlUi.dp(ui, 68), SahlUi.dp(ui, 68)))
+        cancel = SahlUi.icon(ui, R.drawable.ic_cancel, R.string.cancel) { resetSession(); render(R.string.idle) }
+        micWrap.addView(cancel, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 44)).apply { marginStart = SahlUi.dp(ui, 12) })
+        val backspaceBtn = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat, 400); true }
                     MotionEvent.ACTION_UP -> { stopDeleting(); view.performClick(); true }
                     MotionEvent.ACTION_CANCEL -> { stopDeleting(); true }
                     else -> true
                 }
             }
         }
-        panel.addView(utilities)
-        panel.addView(SahlUi.button(ui,getStringFromUi(R.string.open_setup)) { openSetup() })
+        center.addView(globeBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 46)))
+        center.addView(micWrap, LinearLayout.LayoutParams(0, -2, 1f))
+        center.addView(backspaceBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 46)))
+        panel.addView(center, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 2); bottomMargin = SahlUi.dp(ui, 2) })
+        timer = SahlUi.text(ui, "", 13f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(SahlUi.mutedInk(ui))
+        }
+        panel.addView(timer)
+        retry = SahlUi.primaryButton(ui, getStringFromUi(R.string.retry)) { sendCached() }
+        panel.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+        val utilities = LinearLayout(ui).apply { orientation = LinearLayout.HORIZONTAL }
+        val utilGap = SahlUi.dp(ui, 6)
+        utilities.addView(SahlUi.icon(ui, R.drawable.ic_space, R.string.space) { currentInputConnection?.commitText(" ", 1) },
+            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f).apply { marginEnd = utilGap })
+        utilities.addView(SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) { currentInputConnection?.commitText("\n", 1) },
+            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f).apply { marginEnd = utilGap })
+        utilities.addView(SahlUi.button(ui, getStringFromUi(R.string.open_setup)) { openSetup() }.apply {
+            textSize = 13f
+            minHeight = SahlUi.dp(ui, 44)
+            minimumHeight = SahlUi.dp(ui, 44)
+        }, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1.4f))
+        panel.addView(utilities, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4) })
         // Only bottom/side system insets belong to an IME window, never the status bar.
         panel.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
@@ -207,11 +265,26 @@ class SahlVoiceImeService : InputMethodService() {
     private fun getStringFromUi(id: Int) = ui.getString(id)
     private fun updateModes() {
         modes.forEachIndexed { i, button ->
-            button.isSelected = i == mode.ordinal
-            button.setTextColor(if (button.isSelected) 0xFF142A23.toInt() else SahlUi.ink(ui))
-            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (button.isSelected) SahlUi.GOLD else if (SahlUi.dark(ui)) 0xFF203C32.toInt() else 0xFFE2F0EA.toInt())
+            val selected = i == mode.ordinal
+            button.isSelected = selected
+            button.setTextColor(if (selected) android.graphics.Color.WHITE else SahlUi.mutedInk(ui))
+            button.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            button.background = if (selected) SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 9)) else null
             button.isEnabled = !recording && !busy
+        }
+    }
+    private fun refreshMyVoicePill() {
+        if (!::myVoicePill.isInitialized) return
+        val enabled = prefs.myVoiceOnly
+        myVoicePill.text = getStringFromUi(if (enabled) R.string.quick_my_voice_on else R.string.quick_my_voice_off)
+        myVoicePill.contentDescription = ui.getString(R.string.quick_my_voice_action, myVoicePill.text)
+        myVoicePill.isEnabled = !recording && !busy
+        myVoicePill.alpha = if (myVoicePill.isEnabled) 1f else 0.6f
+        myVoicePill.setTextColor(if (enabled) SahlUi.GOLD else SahlUi.mutedInk(ui))
+        myVoicePill.background = if (enabled) {
+            SahlUi.pillShape(0x28D4A359, 0x55D4A359, SahlUi.dp(ui, 1).coerceAtLeast(1))
+        } else {
+            SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
         }
     }
     private fun refreshModelPill() {
@@ -233,12 +306,11 @@ class SahlVoiceImeService : InputMethodService() {
         modelPill.isEnabled = !recording && !busy
         modelPill.alpha = if (modelPill.isEnabled) 1f else 0.6f
         modelPill.setTextColor(if (hydrogen) 0xFF142A23.toInt() else SahlUi.ink(ui))
-        val color = when {
-            hydrogen -> SahlUi.GOLD
-            SahlUi.dark(ui) -> 0xFF203C32.toInt()
-            else -> 0xFFE2F0EA.toInt()
+        modelPill.background = if (hydrogen) {
+            SahlUi.pillShape(SahlUi.GOLD)
+        } else {
+            SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
         }
-        modelPill.background = SahlUi.shape(color, 1000f)
     }
     private fun render(message: Int) {
         if (!::stage.isInitialized) return
@@ -246,20 +318,24 @@ class SahlVoiceImeService : InputMethodService() {
         stage.isEnabled = !busy && !blocked
         stage.setImageResource(if (recording) R.drawable.ic_send else R.drawable.ic_mic)
         stage.contentDescription = getStringFromUi(if (recording) R.string.send else R.string.record)
-        stage.imageTintList = android.content.res.ColorStateList.valueOf(if (recording) 0xFF142A23.toInt() else SahlUi.ink(ui))
-        stage.background = SahlUi.shape(if (recording) SahlUi.GOLD else SahlUi.EMERALD,1000f)
+        stage.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (recording) 0xFF142A23.toInt() else android.graphics.Color.WHITE
+        )
+        stage.background = SahlUi.shape(if (recording) SahlUi.GOLD else SahlUi.EMERALD, 1000f)
         cancel.visibility = if (recording || cached != null || pendingTranscript != null || busy) View.VISIBLE else View.GONE
         retry.setText(if (awaitingSend) R.string.send_recording else R.string.retry)
         retry.visibility = if (!recording && !busy && (cached != null || pendingTranscript != null) && !blocked) View.VISIBLE else View.GONE
-        level.visibility = if (recording) View.VISIBLE else View.INVISIBLE
+        level.setActive(recording)
         if (!recording) timer.text = ""
         updateModes()
+        refreshMyVoicePill()
         refreshModelPill()
     }
     private fun openSetup() { resetSession(); startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun shouldUseLiveStreaming(): Boolean =
         prefs.liveStreaming &&
             prefs.providerMode != ProviderMode.GROQ_ONLY &&
+            !(prefs.myVoiceOnly && voiceProfile.hasProfile()) &&
             runCatching { prefs.apiKey().isNotBlank() }.getOrDefault(false)
 
     private fun closeLiveSession() {
@@ -283,10 +359,10 @@ class SahlVoiceImeService : InputMethodService() {
             return
         }
         try {
-            recorder.start()
+            recorder.start(useBeamforming = prefs.myVoiceOnly)
             recording = true
             started = SystemClock.elapsedRealtime()
-            render(R.string.listening)
+            render(if (prefs.myVoiceOnly) R.string.status_listening_my_voice else R.string.listening)
             handler.post(tick)
         } catch (_: Exception) {
             recording = false
@@ -300,11 +376,12 @@ class SahlVoiceImeService : InputMethodService() {
         val language = prefs.dictationLanguage
         val smart = prefs.smartTranscription
         val glossary = prefs.glossary
+        val myVoice = prefs.myVoiceOnly
         val autoStopMs = if (prefs.autoStopOnSilence) 1_800L else 0L
 
         liveActive = true
         try {
-            pcmStreamer.start(autoStopMs, object : PcmAudioStreamer.Callback {
+            pcmStreamer.start(autoStopMs, useBeamforming = myVoice, callback = object : PcmAudioStreamer.Callback {
                 override fun onPcmChunk(pcm: ByteArray) {
                     val active = synchronized(liveLock) {
                         val s = liveSession
@@ -337,7 +414,7 @@ class SahlVoiceImeService : InputMethodService() {
             })
             recording = true
             started = SystemClock.elapsedRealtime()
-            render(R.string.listening)
+            render(if (myVoice) R.string.status_listening_my_voice else R.string.listening)
             handler.post(tick)
         } catch (_: Exception) {
             liveActive = false
@@ -433,12 +510,14 @@ class SahlVoiceImeService : InputMethodService() {
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
+        val myVoiceOnly = prefs.myVoiceOnly
         awaitingSend = false; busy = true; render(R.string.transcribing)
 
         job = executor.submit {
             var streamed = false
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
+                val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
                 val liveOutcome = runCatching { session.finishAndAwait() }
                 val rawTranscript = liveOutcome.getOrElse { error ->
                     if (error == VoiceError.EmptyTranscript) throw error
@@ -446,7 +525,11 @@ class SahlVoiceImeService : InputMethodService() {
                     val audio = file.readBytes()
                     val router = VoiceEngineRouter(
                         gemini = { m, bytes ->
-                            geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav", removeFillers = smartCleanup) { delta ->
+                            geminiClient.stream(
+                                geminiKey, geminiModel, m, bytes, glossary, usage,
+                                mimeType = "audio/wav", removeFillers = smartCleanup,
+                                referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                            ) { delta ->
                                 commitStreamChunk(token, connection, delta, first = !streamed)
                                 streamed = true
                             }
@@ -478,7 +561,11 @@ class SahlVoiceImeService : InputMethodService() {
                         val audio = file.readBytes()
                         val router = VoiceEngineRouter(
                             gemini = { m, bytes ->
-                                geminiClient.stream(geminiKey, geminiModel, m, bytes, glossary, usage, mimeType = "audio/wav", removeFillers = smartCleanup) { delta ->
+                                geminiClient.stream(
+                                    geminiKey, geminiModel, m, bytes, glossary, usage,
+                                    mimeType = "audio/wav", removeFillers = smartCleanup,
+                                    referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                                ) { delta ->
                                     commitStreamChunk(token, connection, delta, first = !streamed)
                                     streamed = true
                                 }
@@ -510,6 +597,7 @@ class SahlVoiceImeService : InputMethodService() {
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
+        val myVoiceOnly = prefs.myVoiceOnly
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
         awaitingSend = false; busy = true; render(R.string.transcribing)
@@ -517,9 +605,14 @@ class SahlVoiceImeService : InputMethodService() {
             var streamed = false
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
+                val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
-                        geminiClient.stream(geminiKey, geminiModel, mode, bytes, glossary, usage, mimeType = mimeType, removeFillers = smartCleanup) { delta ->
+                        geminiClient.stream(
+                            geminiKey, geminiModel, mode, bytes, glossary, usage,
+                            mimeType = mimeType, removeFillers = smartCleanup,
+                            referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly
+                        ) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
                         }
