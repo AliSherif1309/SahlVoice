@@ -14,8 +14,8 @@ android {
         applicationId = "com.sahl.voice"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.environmentVariable("VERSION_CODE").getOrElse("2").toInt()
-        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.2.0")
+        versionCode = providers.environmentVariable("VERSION_CODE").getOrElse("3").toInt()
+        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.2.1")
     }
     if (hasReleaseSigning) {
         signingConfigs.create("release") {
