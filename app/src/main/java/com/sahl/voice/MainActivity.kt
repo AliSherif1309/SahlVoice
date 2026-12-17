@@ -158,7 +158,53 @@ class MainActivity : Activity() {
             box.addView(SahlUi.button(this, getString(R.string.clear)) {
                 secureAction { prefs.clearApiKey(); input.text.clear(); show(R.string.key_cleared) }; refreshKeyStatus()
             })
-            box.addView(SahlUi.text(this, getString(R.string.model)))
+            val livePanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = SahlUi.subShape(this@MainActivity, 12)
+                val pad = SahlUi.dp(this@MainActivity, 12)
+                setPadding(pad, pad, pad, pad)
+            }
+            val liveTitleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            liveTitleRow.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_title)
+                textSize = 14.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+            })
+            liveTitleRow.addView(
+                SahlUi.badge(this, getString(R.string.live_engine_badge), 0x2610B981, SahlUi.EMERALD_BRIGHT, 0x4D10B981),
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 8) }
+            )
+            livePanel.addView(liveTitleRow)
+            livePanel.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_model, GeminiLiveTranscribeClient.MODEL_ID)
+                textSize = 13.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+                setPadding(0, SahlUi.dp(this@MainActivity, 4), 0, SahlUi.dp(this@MainActivity, 2))
+            })
+            livePanel.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_desc)
+                textSize = 12.5f
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+            })
+            box.addView(livePanel, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = SahlUi.dp(this@MainActivity, 10)
+                bottomMargin = SahlUi.dp(this@MainActivity, 6)
+            })
+            box.addView(SahlUi.divider(this))
+            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model), 15f).apply {
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model_desc), 12.5f).apply {
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+            })
             val custom = EditText(this).apply {
                 hint = getString(R.string.custom_model); contentDescription = hint
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -947,7 +993,9 @@ class MainActivity : Activity() {
         box.addView(SahlUi.text(this, getString(R.string.provider_mode)))
         providers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(providers)
-        box.addView(SahlUi.text(this, getString(R.string.groq_mode_details), 14f))
+        box.addView(SahlUi.text(this, getString(R.string.groq_mode_details), 13f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+        })
         refreshGroqSettings()
     }
 
