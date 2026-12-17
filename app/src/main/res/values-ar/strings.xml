@@ -51,7 +51,7 @@
     <string name="record_error">تعذر التسجيل. تحقق من إذن الميكروفون وحاول مجددًا.</string>
     <string name="commit_error">تعذر إدراج النص. أعد المحاولة في هذا الحقل.</string>
     <string name="open_setup">فتح الإعدادات</string>
-    <string name="privacy">يُرسل الصوت وأي مصطلحات استرشادية من القاموس إلى المزوّد المحدد. في وضع البث المباشر، يُبث الصوت إلى Gemini أثناء التحدث؛ وإلا يُرسل عند الضغط على إرسال أو إعادة المحاولة. إذا تعذّر استخدام Gemini وكان Groq مفعّلًا كبديل، فقد يُرسل الصوت نفسه إلى Groq. قد تُحتسب رسوم على حساب واجهة API. التسجيلات مؤقتة. عند تفعيل السجل، يُحفظ ما يصل إلى ٢٠ نصًا على هذا الجهاز.</string>
+    <string name="privacy">يُرسل الصوت وأي مصطلحات استرشادية من القاموس إلى المزوّد المحدد. في وضع البث المباشر، يُبث الصوت إلى Gemini Transcribe Live 1 أثناء التحدث؛ وإلا يُرسل عند الضغط على إرسال أو إعادة المحاولة. إذا تعذّر استخدام Gemini وكان Groq مفعّلًا كبديل، فقد يُرسل الصوت نفسه إلى Groq. قد تُحتسب رسوم على حساب واجهة API. التسجيلات مؤقتة. عند تفعيل السجل، يُحفظ ما يصل إلى ٢٠ نصًا على هذا الجهاز.</string>
     <string name="password_blocked">الإدخال الصوتي معطّل في حقول كلمات المرور.</string>
     <string name="amplitude">مستوى الميكروفون</string>
     <string name="send_recording">إرسال التسجيل</string>
@@ -68,7 +68,7 @@
     <string name="groq_only">Groq فقط</string>
     <string name="provider_gemini">Gemini</string>
     <string name="provider_groq">Groq</string>
-    <string name="groq_mode_details">يحوّل Groq الكلام إلى نص في وضعي الدردشة والإملاء الرسمي. ينتج وضع الترجمة في Groq نصًا بالإنجليزية. اختر Gemini لترجمة الكلام بالإنجليزية إلى العربية.</string>
+    <string name="groq_mode_details">يُعدّ Groq بديلًا مجمّعًا اختياريًا (أو مزوّدًا مستقلًا) يُستخدم عند تعذّر Gemini أو بلوغ حد الطلبات. يحوّل الكلام إلى نص في وضعي الدردشة والرسمي ويترجم إلى الإنجليزية فقط. أما البث المباشر والتعديل الصوتي ومطابقة البصمة الصوتية في «صوتي فقط» والترجمة من الإنجليزية إلى العربية فتتطلب Gemini.</string>
     <string name="custom_glossary">قاموس مخصص</string>
     <string name="glossary_hint">أدخل مصطلحات مفصولة بفواصل أو أسطر جديدة</string>
     <string name="save_glossary">حفظ القاموس</string>
@@ -105,7 +105,7 @@
     <string name="quick_model_lite">لايت</string>
     <string name="quick_model_hydrogen">هيدروجين (%1$s)</string>
     <string name="quick_model_custom">مخصص</string>
-    <string name="quick_model_action">%1$s. تبديل نموذج Gemini</string>
+    <string name="quick_model_action">%1$s. تبديل نموذج Gemini اللغوي</string>
     <string name="updates">التحديثات</string>
     <string name="update_current_version">الإصدار الحالي: %1$s</string>
     <string name="update_check">التحقق من التحديثات</string>
@@ -140,7 +140,7 @@
     <string name="polishing">جارٍ التحسين...</string>
     <string name="translating">جارٍ الترجمة...</string>
     <string name="my_voice_only">صوتي فقط</string>
-    <string name="my_voice_only_subtitle">تجاهل أصوات المحيطين والضوضاء الخلفية</string>
+    <string name="my_voice_only_subtitle">تجاهل أصوات المحيطين والضوضاء الخلفية باستخدام مطابقة البصمة الصوتية عبر نموذج Gemini اللغوي</string>
     <string name="voiceprint_badge">بصمة صوتية</string>
     <string name="voice_profile_active">البصمة الصوتية مفعّلة (%1$dث) • عزل الميكروفون يعمل</string>
     <string name="voice_profile_missing">لا توجد عينة صوتية بعد — سجّل ٥–٨ ثوانٍ لتمييز صوتك</string>
@@ -160,15 +160,21 @@
     <string name="quick_my_voice_off">الكل</string>
     <string name="quick_my_voice_action">%1$s. تبديل وضع صوتي فقط</string>
     <string name="status_listening_my_voice">جارٍ الاستماع (صوتي فقط)...</string>
-    <string name="live_streaming_desc">كتابة الكلمات أثناء التحدث</string>
+    <string name="live_streaming_desc">كتابة الكلمات أثناء التحدث عبر Gemini Transcribe Live 1</string>
     <string name="auto_stop_silence_desc">إيقاف التسجيل تلقائيًا بعد التوقف</string>
     <string name="smart_transcription_desc">إزالة الترددات وإضافة علامات الترقيم</string>
     <string name="voice_editing">التعديل الصوتي للنص المحدد</string>
-    <string name="voice_editing_desc">حدّد نصًا وتحدث بتعديلات مثل «اختصر هذا» أو «غيّر الثلاثاء إلى الخميس»</string>
+    <string name="voice_editing_desc">حدّد نصًا وتحدث بتعديلات عبر Gemini Transcribe Live 1 مثل «اختصر هذا» أو «غيّر الثلاثاء إلى الخميس»</string>
     <string name="voice_edit_ready">تم تحديد نص — اضغط للتعديل بالصوت</string>
     <string name="listening_voice_edit">جارٍ الاستماع للتعديل الصوتي...</string>
     <string name="editing_voice">جارٍ تطبيق التعديل الصوتي...</string>
     <string name="edited_by">عُدّل النص باستخدام %1$s</string>
     <string name="save_history_desc">حفظ آخر ٢٠ إملاء محليًا على جهازك</string>
     <string name="studio_tagline">لوحة مفاتيح صوتية بالذكاء الاصطناعي</string>
+    <string name="live_engine_title">الإملاء المباشر والتعديل الصوتي</string>
+    <string name="live_engine_badge">مباشر</string>
+    <string name="live_engine_model">Gemini Transcribe Live 1 (%1$s) • صدر في ١٠ ديسمبر ٢٠٢٦</string>
+    <string name="live_engine_desc">يُستخدم تلقائيًا للإملاء بالبث المباشر والتعديل الصوتي للنص المحدد باستخدام مفتاح Gemini الخاص بك.</string>
+    <string name="gemini_llm_model">نموذج Gemini اللغوي</string>
+    <string name="gemini_llm_model_desc">يُستخدم لتحسين النص في وضعي الرسمي والترجمة، ولمطابقة البصمة الصوتية في وضع «صوتي فقط»، وكبديل مجمّع عند إيقاف البث المباشر أو تعذّره.</string>
 </resources>

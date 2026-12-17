@@ -51,7 +51,7 @@
     <string name="record_error">Recording failed. Check microphone access and try again.</string>
     <string name="commit_error">Text could not be inserted. Retry in this field.</string>
     <string name="open_setup">Open setup</string>
-    <string name="privacy">Audio and any vocabulary hints are sent to the selected provider. In Live Streaming mode, audio streams to Gemini as you speak; otherwise it is sent when you tap Send or Retry. If Gemini fails and Groq fallback is enabled, the same audio may be sent to Groq. Your API account may be billed. Recordings are temporary. When history is enabled, up to 20 transcripts are saved on this device.</string>
+    <string name="privacy">Audio and any vocabulary hints are sent to the selected provider. In Live Streaming mode, audio streams to Gemini Transcribe Live 1 as you speak; otherwise it is sent when you tap Send or Retry. If Gemini fails and Groq fallback is enabled, the same audio may be sent to Groq. Your API account may be billed. Recordings are temporary. When history is enabled, up to 20 transcripts are saved on this device.</string>
     <string name="password_blocked">Voice input is disabled in password fields.</string>
     <string name="amplitude">Microphone level</string>
     <string name="send_recording">Send recording</string>
@@ -68,7 +68,7 @@
     <string name="groq_only">Groq only</string>
     <string name="provider_gemini">Gemini</string>
     <string name="provider_groq">Groq</string>
-    <string name="groq_mode_details">Groq transcribes speech in Chat and Formal modes. Groq Translate outputs English. Select Gemini to translate English speech into Arabic.</string>
+    <string name="groq_mode_details">Groq is an optional batch fallback (or standalone provider) used if Gemini is unavailable or rate-limited. It transcribes Chat and Formal speech and translates into English only. Live streaming, voice editing, My Voice Only voiceprint matching, and English-to-Arabic translation require Gemini.</string>
     <string name="custom_glossary">Custom glossary</string>
     <string name="glossary_hint">Enter terms separated by commas or line breaks</string>
     <string name="save_glossary">Save glossary</string>
@@ -105,7 +105,7 @@
     <string name="quick_model_lite">Lite</string>
     <string name="quick_model_hydrogen">Hydrogen (%1$s)</string>
     <string name="quick_model_custom">Custom</string>
-    <string name="quick_model_action">%1$s. Switch Gemini model</string>
+    <string name="quick_model_action">%1$s. Switch Gemini LLM model</string>
     <string name="updates">Updates</string>
     <string name="update_current_version">Current version: %1$s</string>
     <string name="update_check">Check for updates</string>
@@ -140,7 +140,7 @@
     <string name="polishing">Polishing...</string>
     <string name="translating">Translating...</string>
     <string name="my_voice_only">My Voice Only</string>
-    <string name="my_voice_only_subtitle">Ignore nearby people &amp; background chatter</string>
+    <string name="my_voice_only_subtitle">Ignore nearby people &amp; background chatter using Gemini LLM voiceprint matching</string>
     <string name="voiceprint_badge">VOICEPRINT</string>
     <string name="voice_profile_active">Voice profile active (%1$ds) • Beamforming on</string>
     <string name="voice_profile_missing">No voice sample yet — record 5–8s to lock onto your voice</string>
@@ -160,15 +160,21 @@
     <string name="quick_my_voice_off">All Voices</string>
     <string name="quick_my_voice_action">%1$s. Toggle My Voice Only</string>
     <string name="status_listening_my_voice">Listening (My Voice Only)...</string>
-    <string name="live_streaming_desc">Type words as you speak</string>
+    <string name="live_streaming_desc">Type words as you speak via Gemini Transcribe Live 1</string>
     <string name="auto_stop_silence_desc">Finish automatically after a pause</string>
     <string name="smart_transcription_desc">Remove vocal fillers and add punctuation</string>
     <string name="voice_editing">Voice editing on selection</string>
-    <string name="voice_editing_desc">Select text and speak edits like &quot;make this shorter&quot; or &quot;change Tuesday to Thursday&quot;</string>
+    <string name="voice_editing_desc">Select text and speak edits via Gemini Transcribe Live 1 (e.g. &quot;make this shorter&quot; or &quot;change Tuesday to Thursday&quot;)</string>
     <string name="voice_edit_ready">Text selected — tap to edit by voice</string>
     <string name="listening_voice_edit">Listening for voice edit...</string>
     <string name="editing_voice">Applying voice edit...</string>
     <string name="edited_by">Edited by %1$s</string>
     <string name="save_history_desc">Keep up to 20 recent transcripts locally</string>
     <string name="studio_tagline">Voice-first AI keyboard</string>
+    <string name="live_engine_title">Live dictation &amp; voice editing</string>
+    <string name="live_engine_badge">LIVE</string>
+    <string name="live_engine_model">Gemini Transcribe Live 1 (%1$s) • Released Dec 10, 2026</string>
+    <string name="live_engine_desc">Used automatically for real-time streaming dictation and voice editing on selected text with your Gemini API key.</string>
+    <string name="gemini_llm_model">Gemini LLM model</string>
+    <string name="gemini_llm_model_desc">Used for Formal and Translate polishing, My Voice Only voiceprint matching, and batch fallback when live streaming is off or unavailable.</string>
 </resources>
