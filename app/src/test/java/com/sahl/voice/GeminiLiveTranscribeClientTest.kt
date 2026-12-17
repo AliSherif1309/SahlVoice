@@ -124,4 +124,81 @@ class GeminiLiveTranscribeClientTest {
         assertEquals("أعمل update على GitHub.", result)
         assertEquals(listOf("أعمل", "أعمل update على GitHub."), updates)
     }
+
+    @Test fun setupPayloadForVoiceEditForcesSmartModeSourceTextAndManualVad() {
+        val json = JSONObject(
+            GeminiLiveTranscribeClient.setupMessage(
+                smartMode = false,
+                languageCodes = listOf("ar-EG", "en-US"),
+                glossary = "Sahl",
+                sourceText = "The meeting is at 2:00 PM tomorrow."
+            )
+        )
+        val setup = json.getJSONObject("setup")
+        val tx = setup.getJSONObject("inputAudioTranscription")
+        assertEquals("SMART", tx.getString("mode"))
+        assertEquals("The meeting is at 2:00 PM tomorrow.", tx.getString("sourceText"))
+        assertTrue(
+            setup.getJSONObject("realtimeInputConfig")
+                .getJSONObject("automaticActivityDetection")
+                .getBoolean("disabled")
+        )
+
+        val start = JSONObject(GeminiLiveTranscribeClient.activityStartMessage())
+        assertTrue(start.getJSONObject("realtimeInput").has("activityStart"))
+        val end = JSONObject(GeminiLiveTranscribeClient.activityEndMessage())
+        assertTrue(end.getJSONObject("realtimeInput").has("activityEnd"))
+    }
+
+    @Test fun normalizeSourceTextTruncatesSafelyWithinUtf8Limit() {
+        assertNull(GeminiLiveTranscribeClient.normalizeSourceText(null))
+        assertNull(GeminiLiveTranscribeClient.normalizeSourceText("   \n\t "))
+        val longArabic = "م".repeat(40_000) // 80,000 UTF-8 bytes
+        val normalized = GeminiLiveTranscribeClient.normalizeSourceText(longArabic)
+        assertNotNull(normalized)
+        assertTrue(normalized!!.toByteArray(Charsets.UTF_8).size <= GeminiLiveTranscribeClient.MAX_SOURCE_TEXT_BYTES)
+        assertTrue(normalized.all { it == 'م' })
+    }
+
+    @Test fun voiceEditSessionAllowsEmptyFinalTranscriptionAfterDeleteCommand() {
+        val random = FixedRandom()
+        val keyBytes = ByteArray(16).also { random.nextBytes(it) }
+        val wsKey = Base64.getEncoder().encodeToString(keyBytes)
+        val accept = GeminiLiveWebSocket.expectedAccept(wsKey)
+
+        val serverOut = PipedOutputStream()
+        val clientIn = PipedInputStream(serverOut)
+        val clientOut = ByteArrayOutputStream()
+
+        serverOut.write(
+            ("HTTP/1.1 101 Switching Protocols\r\n" +
+                "Sec-WebSocket-Accept: $accept\r\n\r\n").toByteArray(Charsets.US_ASCII)
+        )
+        serverOut.flush()
+
+        val ws = GeminiLiveWebSocket.connect(
+            uri = java.net.URI(GeminiLiveTranscribeClient.LIVE_WS_URL),
+            connector = { _, _, _, _ -> GeminiLiveWebSocket.Streams(clientIn, clientOut, Closeable { clientIn.close() }) },
+            random = FixedRandom()
+        )
+        val client = GeminiLiveTranscribeClient()
+        val session = client.Session(
+            ws,
+            smartMode = true,
+            voiceEdit = true,
+            listener = object : GeminiLiveTranscribeClient.Listener {
+                override fun onTranscriptUpdate(previewText: String) {}
+                override fun onError(error: VoiceError) {}
+            }
+        )
+        session.start()
+
+        serverOut.write(serverTextFrame("""{"setupComplete":{}}"""))
+        serverOut.write(serverTextFrame("""{"serverContent":{"interimInputTranscription":{"text":"Delete everything"}}}"""))
+        serverOut.write(serverTextFrame("""{"serverContent":{"inputTranscription":{},"turnComplete":true}}"""))
+        serverOut.flush()
+
+        val result = session.finishAndAwait(timeoutMs = 2_000)
+        assertEquals("", result)
+    }
 }

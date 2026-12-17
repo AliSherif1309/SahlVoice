@@ -99,6 +99,26 @@ class GeminiVoiceClientTest {
         assertTrue(prompt.contains("Transcribe ONLY speech spoken by the primary speaker"))
     }
 
+    @Test fun voiceEditRequestIncludesSourceTextAudioAndEditInstruction() {
+        val audio = byteArrayOf(7, 8, 9)
+        val request = client.request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = audio,
+            sourceText = "The meeting is at 2 PM.",
+            glossary = "Sahl"
+        )
+        val root = JSONObject(request.body)
+        val parts = root.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals(3, parts.length())
+        assertTrue(parts.getJSONObject(0).getString("text").contains("The meeting is at 2 PM."))
+        assertArrayEquals(audio, Base64.getDecoder().decode(parts.getJSONObject(1).getJSONObject("inline_data").getString("data")))
+        val prompt = root.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("Apply the user's spoken editing"))
+        assertTrue(prompt.contains("""["Sahl"]"""))
+    }
+
     @Test fun dictationLanguageHintIsIncludedWhenSpecified() {
         val request = client.request(
             key = "key",

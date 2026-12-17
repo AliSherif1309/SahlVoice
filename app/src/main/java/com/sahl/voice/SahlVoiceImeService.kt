@@ -73,6 +73,7 @@ class SahlVoiceImeService : InputMethodService() {
     private var liveSession: GeminiLiveTranscribeClient.Session? = null
     private val preConnectChunks = ArrayDeque<ByteArray>()
     private var cached: File? = null
+    private var editSourceText: String? = null
     private var started = 0L
     @Volatile private var generation = 0
     private var job: Future<*>? = null
@@ -259,7 +260,13 @@ class SahlVoiceImeService : InputMethodService() {
             v.setPadding(SahlUi.dp(ui,16)+insets.systemWindowInsetLeft,SahlUi.dp(ui,12),SahlUi.dp(ui,16)+insets.systemWindowInsetRight,SahlUi.dp(ui,12)+insets.systemWindowInsetBottom)
             insets
         }
-        render(if (blocked) R.string.password_blocked else R.string.idle)
+        render(
+            when {
+                blocked -> R.string.password_blocked
+                activeSelectionForVoiceEdit() != null -> R.string.voice_edit_ready
+                else -> R.string.idle
+            }
+        )
         return panel
     }
     private fun getStringFromUi(id: Int) = ui.getString(id)
@@ -337,6 +344,14 @@ class SahlVoiceImeService : InputMethodService() {
             prefs.providerMode != ProviderMode.GROQ_ONLY &&
             runCatching { prefs.apiKey().isNotBlank() }.getOrDefault(false)
 
+    private fun activeSelectionForVoiceEdit(): String? {
+        if (!prefs.voiceEditing) return null
+        if (prefs.providerMode == ProviderMode.GROQ_ONLY) return null
+        if (runCatching { prefs.apiKey().isBlank() }.getOrDefault(true)) return null
+        val selected = currentInputConnection?.getSelectedText(0)?.toString()
+        return GeminiLiveTranscribeClient.normalizeSourceText(selected)
+    }
+
     private fun closeLiveSession() {
         val session = synchronized(liveLock) {
             preConnectChunks.clear()
@@ -351,7 +366,9 @@ class SahlVoiceImeService : InputMethodService() {
         try {
             if (!prefs.hasDictationKey()) { render(R.string.missing_key); openSetup(); return }
         } catch (_: Exception) { render(R.string.storage_error); openSetup(); return }
+        val selectedForEdit = activeSelectionForVoiceEdit()
         resetSession()
+        editSourceText = selectedForEdit
         val token = generation
         if (shouldUseLiveStreaming()) {
             beginLive(token)
@@ -361,7 +378,13 @@ class SahlVoiceImeService : InputMethodService() {
             recorder.start(useBeamforming = prefs.myVoiceOnly)
             recording = true
             started = SystemClock.elapsedRealtime()
-            render(if (prefs.myVoiceOnly) R.string.status_listening_my_voice else R.string.listening)
+            render(
+                when {
+                    editSourceText != null -> R.string.listening_voice_edit
+                    prefs.myVoiceOnly -> R.string.status_listening_my_voice
+                    else -> R.string.listening
+                }
+            )
             handler.post(tick)
         } catch (_: Exception) {
             recording = false
@@ -376,6 +399,7 @@ class SahlVoiceImeService : InputMethodService() {
         val smart = prefs.smartTranscription
         val glossary = prefs.glossary
         val myVoice = prefs.myVoiceOnly
+        val voiceEditSource = editSourceText
         val autoStopMs = if (prefs.autoStopOnSilence) 1_800L else 0L
 
         liveActive = true
@@ -413,7 +437,13 @@ class SahlVoiceImeService : InputMethodService() {
             })
             recording = true
             started = SystemClock.elapsedRealtime()
-            render(if (myVoice) R.string.status_listening_my_voice else R.string.listening)
+            render(
+                when {
+                    voiceEditSource != null -> R.string.listening_voice_edit
+                    myVoice -> R.string.status_listening_my_voice
+                    else -> R.string.listening
+                }
+            )
             handler.post(tick)
         } catch (_: Exception) {
             liveActive = false
@@ -431,9 +461,14 @@ class SahlVoiceImeService : InputMethodService() {
                     smartMode = smart,
                     glossary = glossary,
                     usage = usage,
+                    sourceText = voiceEditSource,
                     listener = object : GeminiLiveTranscribeClient.Listener {
                         override fun onTranscriptUpdate(previewText: String) {
-                            val display = if (smart) TranscriptCleaner.removeFillers(previewText) else previewText
+                            val display = if (smart && voiceEditSource == null) {
+                                TranscriptCleaner.removeFillers(previewText)
+                            } else {
+                                previewText
+                            }
                             handler.post {
                                 if (token == generation && ::livePreview.isInitialized) {
                                     livePreview.text = display
@@ -516,7 +551,8 @@ class SahlVoiceImeService : InputMethodService() {
         val smartCleanup = prefs.smartTranscription
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
-        awaitingSend = false; busy = true; render(R.string.transcribing)
+        val voiceEditSource = editSourceText
+        awaitingSend = false; busy = true; render(if (voiceEditSource != null) R.string.editing_voice else R.string.transcribing)
 
         job = executor.submit {
             var streamed = false
@@ -528,6 +564,18 @@ class SahlVoiceImeService : InputMethodService() {
                     if (error == VoiceError.EmptyTranscript) throw error
                     // Fall back to batch Gemini / Groq using the locally saved WAV file.
                     val audio = file.readBytes()
+                    if (voiceEditSource != null) {
+                        val edited = geminiClient.streamVoiceEdit(
+                            geminiKey, geminiModel, selectedMode, audio, voiceEditSource,
+                            glossary, usage, mimeType = "audio/wav",
+                            referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                            dictationLanguage = dictationLang
+                        ) { delta ->
+                            commitStreamChunk(token, connection, delta, first = !streamed)
+                            streamed = true
+                        }
+                        return@runCatching VoiceTranscript(edited, VoiceProvider.GEMINI)
+                    }
                     val router = VoiceEngineRouter(
                         gemini = { m, bytes ->
                             geminiClient.stream(
@@ -549,7 +597,9 @@ class SahlVoiceImeService : InputMethodService() {
                     )
                 }
 
-                if (selectedMode == DictationMode.CHAT) {
+                if (voiceEditSource != null) {
+                    VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
+                } else if (selectedMode == DictationMode.CHAT) {
                     VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
                 } else {
                     handler.post {
@@ -588,14 +638,14 @@ class SahlVoiceImeService : InputMethodService() {
                     VoiceTranscript(transformed, VoiceProvider.GEMINI)
                 }
             }
-            deliverTranscriptionResult(token, connection, selectedMode, streamed, response)
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null)
         }
     }
 
     private fun sendCached() {
         if (busy || blocked) return
         val connection = currentInputConnection ?: run { render(R.string.commit_error); return }
-        pendingTranscript?.let { insertTranscript(connection, it); return }
+        pendingTranscript?.let { insertTranscript(connection, it, edited = editSourceText != null); return }
         val file = cached ?: return
         val token = ++generation
         val selectedMode = mode
@@ -606,14 +656,27 @@ class SahlVoiceImeService : InputMethodService() {
         val smartCleanup = prefs.smartTranscription
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
+        val voiceEditSource = editSourceText
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
-        awaitingSend = false; busy = true; render(R.string.transcribing)
+        awaitingSend = false; busy = true; render(if (voiceEditSource != null) R.string.editing_voice else R.string.transcribing)
         job = executor.submit {
             var streamed = false
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
+                if (voiceEditSource != null) {
+                    val edited = geminiClient.streamVoiceEdit(
+                        geminiKey, geminiModel, selectedMode, audio, voiceEditSource,
+                        glossary, usage, mimeType = mimeType,
+                        referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                        dictationLanguage = dictationLang
+                    ) { delta ->
+                        commitStreamChunk(token, connection, delta, first = !streamed)
+                        streamed = true
+                    }
+                    return@runCatching VoiceTranscript(edited, VoiceProvider.GEMINI)
+                }
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
                         geminiClient.stream(
@@ -634,7 +697,7 @@ class SahlVoiceImeService : InputMethodService() {
                     hasCommittedGeminiText = { streamed }
                 )
             }
-            deliverTranscriptionResult(token, connection, selectedMode, streamed, response)
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null)
         }
     }
 
@@ -648,10 +711,11 @@ class SahlVoiceImeService : InputMethodService() {
         connection: InputConnection,
         selectedMode: DictationMode,
         streamed: Boolean,
-        response: Result<VoiceTranscript>
+        response: Result<VoiceTranscript>,
+        edited: Boolean = false
     ) {
         if (token != generation || Thread.currentThread().isInterrupted) return
-        val historyFailed = response.getOrNull()?.let { transcript ->
+        val historyFailed = response.getOrNull()?.takeIf { it.text.isNotBlank() }?.let { transcript ->
             prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
         } ?: false
         handler.post {
@@ -666,9 +730,12 @@ class SahlVoiceImeService : InputMethodService() {
                 cached = null
             }
             response.fold({ transcript ->
-                if (streamed) showTranscribed(transcript.provider) else {
+                if (streamed) {
+                    editSourceText = null
+                    showTranscribed(transcript.provider, edited)
+                } else {
                     pendingTranscript = transcript
-                    insertTranscript(connection, transcript)
+                    insertTranscript(connection, transcript, edited)
                 }
                 if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
             }, { error ->
@@ -701,15 +768,17 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
 
-    private fun showTranscribed(provider: VoiceProvider) {
+    private fun showTranscribed(provider: VoiceProvider, edited: Boolean = false) {
         render(R.string.idle)
-        status.text = ui.getString(R.string.transcribed_by, getStringFromUi(provider.label))
+        val labelRes = if (edited) R.string.edited_by else R.string.transcribed_by
+        status.text = ui.getString(labelRes, getStringFromUi(provider.label))
     }
 
-    private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript) {
+    private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript, edited: Boolean = false) {
         if (runCatching { commit(connection, transcript.text) }.getOrDefault(false)) {
             pendingTranscript = null
-            showTranscribed(transcript.provider)
+            editSourceText = null
+            showTranscribed(transcript.provider, edited)
         } else {
             render(R.string.commit_error)
         }
@@ -727,10 +796,22 @@ class SahlVoiceImeService : InputMethodService() {
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
         generation++; job?.cancel(true); job = null; pendingTranscript = null; busy = false; recording = false; awaitingSend = false
-        liveActive = false; closeLiveSession()
+        liveActive = false; closeLiveSession(); editSourceText = null
         handler.removeCallbacks(tick); stopDeleting()
         if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
         pcmStreamer.cancel(); recorder.cancel(); cached?.delete(); cached = null
+    }
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (!::status.isInitialized || recording || busy || blocked || awaitingSend || cached != null || pendingTranscript != null) return
+        if (activeSelectionForVoiceEdit() != null) {
+            status.setText(R.string.voice_edit_ready)
+        } else if (status.text == getStringFromUi(R.string.voice_edit_ready)) {
+            status.setText(R.string.idle)
+        }
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode

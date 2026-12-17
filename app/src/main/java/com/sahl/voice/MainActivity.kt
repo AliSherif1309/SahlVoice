@@ -233,6 +233,11 @@ class MainActivity : Activity() {
             }
             box.addView(smartRow)
             box.addView(SahlUi.divider(this))
+            val (voiceEditRow, _) = SahlUi.switchRow(this, getString(R.string.voice_editing), getString(R.string.voice_editing_desc), prefs.voiceEditing) {
+                prefs.voiceEditing = it
+            }
+            box.addView(voiceEditRow)
+            box.addView(SahlUi.divider(this))
             box.addView(SahlUi.text(this, getString(R.string.language), 14f))
             val tags = listOf("system", "en", "ar")
             box.addView(

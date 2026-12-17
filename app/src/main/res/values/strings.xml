@@ -163,6 +163,12 @@
     <string name="live_streaming_desc">Type words as you speak</string>
     <string name="auto_stop_silence_desc">Finish automatically after a pause</string>
     <string name="smart_transcription_desc">Remove vocal fillers and add punctuation</string>
+    <string name="voice_editing">Voice editing on selection</string>
+    <string name="voice_editing_desc">Select text and speak edits like &quot;make this shorter&quot; or &quot;change Tuesday to Thursday&quot;</string>
+    <string name="voice_edit_ready">Text selected — tap to edit by voice</string>
+    <string name="listening_voice_edit">Listening for voice edit...</string>
+    <string name="editing_voice">Applying voice edit...</string>
+    <string name="edited_by">Edited by %1$s</string>
     <string name="save_history_desc">Keep up to 20 recent transcripts locally</string>
     <string name="studio_tagline">Voice-first AI keyboard</string>
 </resources>
