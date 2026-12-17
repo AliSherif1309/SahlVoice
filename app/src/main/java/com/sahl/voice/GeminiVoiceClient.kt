@@ -47,14 +47,25 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
         if (!model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) throw VoiceError.ApiError(400)
         val hasVoiceProfile = audio != null && referenceAudio != null
+        val isVoiceEdit = audio != null && !sourceText.isNullOrBlank()
         val parts = JSONArray()
         if (hasVoiceProfile) {
             parts.put(JSONObject().put("text", "Reference voice sample of the primary speaker:"))
             parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", referenceMimeType).put("data", Base64.getEncoder().encodeToString(referenceAudio))))
-            parts.put(JSONObject().put("text", "Dictation audio to transcribe (primary speaker only):"))
+            if (isVoiceEdit) {
+                parts.put(JSONObject().put("text", "Existing text to edit:\n$sourceText"))
+                parts.put(JSONObject().put("text", "Spoken editing instruction from the primary speaker:"))
+            } else {
+                parts.put(JSONObject().put("text", "Dictation audio to transcribe (primary speaker only):"))
+            }
             parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
+        } else if (isVoiceEdit) {
+            parts.put(JSONObject().put("text", "Existing text to edit:\n$sourceText"))
+            parts.put(JSONObject().put("inline_data", JSONObject()
+                .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
+            parts.put(JSONObject().put("text", "Apply the spoken editing instruction to the existing text."))
         } else {
             if (audio != null) parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
@@ -75,6 +86,12 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
         val systemText = when {
+            isVoiceEdit -> voiceEditInstruction(
+                glossary = glossary,
+                foregroundOnly = foregroundOnly || hasVoiceProfile,
+                hasVoiceProfile = hasVoiceProfile,
+                dictationLanguage = dictationLanguage
+            )
             sourceText != null -> textInstruction(mode, glossary, removeFillers)
             audio == null -> "Return only OK."
             else -> instruction(
@@ -118,6 +135,32 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     private fun textInstruction(mode: DictationMode, glossary: String, removeFillers: Boolean): String {
         val terms = GlossaryHints.normalize(glossary)
         val base = mode.textTransformInstruction(removeFillers)
+        return if (terms.isEmpty()) base else
+            "$base Prefer these spellings when relevant: ${JSONArray(terms)}"
+    }
+
+    private fun voiceEditInstruction(
+        glossary: String,
+        foregroundOnly: Boolean,
+        hasVoiceProfile: Boolean,
+        dictationLanguage: DictationLanguage
+    ): String {
+        val terms = GlossaryHints.normalize(glossary)
+        val langHint = when (dictationLanguage) {
+            DictationLanguage.AUTO -> ""
+            DictationLanguage.AR_EG_EN -> " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script)."
+            DictationLanguage.AR_EN -> " Expected speech language: Arabic (in Arabic script) and English (in Latin script)."
+            DictationLanguage.AR_ONLY -> " Expected speech language: Arabic only, written in Arabic script."
+            DictationLanguage.EN_ONLY -> " Expected speech language: English only, written in Latin script."
+        }
+        val isolationRule = when {
+            hasVoiceProfile -> " Follow ONLY the primary speaker matching the reference voice sample; ignore other voices."
+            foregroundOnly -> " Follow ONLY the closest foreground speaker speaking directly into the microphone."
+            else -> ""
+        }
+        val base = "Apply the user's spoken editing, rewriting, formatting, or replacement instruction to the provided existing text. " +
+            "Return ONLY the complete updated text with no quotes, markdown, commentary, or preamble. " +
+            "Always write Arabic in Arabic script and keep English words/terms in Latin script.$langHint$isolationRule"
         return if (terms.isEmpty()) base else
             "$base Prefer these spellings when relevant: ${JSONArray(terms)}"
     }
@@ -227,6 +270,18 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     ) = execute(
         key, model, mode, audio = null, glossary = glossary, usage = usage, onChunk = onChunk,
         sourceText = transcript, removeFillers = removeFillers
+    )
+
+    internal fun streamVoiceEdit(
+        key: String, model: String, mode: DictationMode, audio: ByteArray, sourceText: String,
+        glossary: String, usage: GeminiUsageTracker, mimeType: String,
+        referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO, onChunk: (String) -> Unit
+    ) = execute(
+        key, model, mode, audio, glossary, usage, onChunk,
+        mimeType = mimeType, sourceText = sourceText, removeFillers = true,
+        referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
+        dictationLanguage = dictationLanguage
     )
 
     private fun execute(

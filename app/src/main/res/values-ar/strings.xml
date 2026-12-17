@@ -163,6 +163,12 @@
     <string name="live_streaming_desc">كتابة الكلمات أثناء التحدث</string>
     <string name="auto_stop_silence_desc">إيقاف التسجيل تلقائيًا بعد التوقف</string>
     <string name="smart_transcription_desc">إزالة الترددات وإضافة علامات الترقيم</string>
+    <string name="voice_editing">التعديل الصوتي للنص المحدد</string>
+    <string name="voice_editing_desc">حدّد نصًا وتحدث بتعديلات مثل «اختصر هذا» أو «غيّر الثلاثاء إلى الخميس»</string>
+    <string name="voice_edit_ready">تم تحديد نص — اضغط للتعديل بالصوت</string>
+    <string name="listening_voice_edit">جارٍ الاستماع للتعديل الصوتي...</string>
+    <string name="editing_voice">جارٍ تطبيق التعديل الصوتي...</string>
+    <string name="edited_by">عُدّل النص باستخدام %1$s</string>
     <string name="save_history_desc">حفظ آخر ٢٠ إملاء محليًا على جهازك</string>
     <string name="studio_tagline">لوحة مفاتيح صوتية بالذكاء الاصطناعي</string>
 </resources>

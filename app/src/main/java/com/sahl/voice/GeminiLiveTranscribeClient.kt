@@ -27,6 +27,7 @@ internal class GeminiLiveTranscribeClient(
     inner class Session internal constructor(
         private val socket: GeminiLiveWebSocket,
         private val smartMode: Boolean,
+        private val voiceEdit: Boolean = false,
         private val listener: Listener
     ) {
         private val lock = Object()
@@ -36,6 +37,7 @@ internal class GeminiLiveTranscribeClient(
         private var closed = false
         private var finishing = false
         private var finalReceivedAfterEnd = false
+        private var receivedFinalTranscription = false
         private var finalizedText = ""
         private var interimText = ""
         private var sessionError: VoiceError? = null
@@ -67,20 +69,21 @@ internal class GeminiLiveTranscribeClient(
             }
         }
 
-        fun finishAndAwait(timeoutMs: Long = 3_500): String {
+        fun finishAndAwait(timeoutMs: Long = if (voiceEdit) 5_000 else 3_500): String {
             var shouldSendEnd = false
             var alreadyHasFinal = false
             synchronized(lock) {
                 sessionError?.let { throw it }
                 if (closed) {
+                    if (voiceEdit && receivedFinalTranscription) return finalizedText
                     return combinedText().ifEmpty { throw VoiceError.EmptyTranscript }
                 }
                 finishing = true
-                alreadyHasFinal = finalizedText.isNotEmpty() && interimText.isEmpty()
+                alreadyHasFinal = !voiceEdit && finalizedText.isNotEmpty() && interimText.isEmpty()
                 shouldSendEnd = setupReady
             }
             if (shouldSendEnd) {
-                runCatching { socket.sendText(audioStreamEndMessage()) }
+                runCatching { socket.sendText(endSignalMessage()) }
                     .onFailure {
                         synchronized(lock) {
                             if (sessionError == null) sessionError = VoiceError.NetworkError
@@ -91,6 +94,7 @@ internal class GeminiLiveTranscribeClient(
             finishLatch.await(waitMs, TimeUnit.MILLISECONDS)
             close()
             synchronized(lock) {
+                if (voiceEdit && receivedFinalTranscription) return finalizedText
                 val text = combinedText()
                 if (text.isNotEmpty()) return text
                 sessionError?.let { throw it }
@@ -168,9 +172,13 @@ internal class GeminiLiveTranscribeClient(
                     pendingAudio.clear()
                     sendEndAfterFlush = finishing
                 }
+                if (voiceEdit) {
+                    runCatching { socket.sendText(activityStartMessage()) }
+                        .onFailure { fail(VoiceError.NetworkError); return }
+                }
                 toFlush.forEach(::sendChunkSafely)
                 if (sendEndAfterFlush) {
-                    runCatching { socket.sendText(audioStreamEndMessage()) }
+                    runCatching { socket.sendText(endSignalMessage()) }
                 }
             }
 
@@ -179,21 +187,30 @@ internal class GeminiLiveTranscribeClient(
             var shouldCountDown = false
 
             synchronized(lock) {
-                val finalized = serverContent.optJSONObject("inputTranscription")
-                    ?.optString("text")
-                    ?.trim()
-                    .orEmpty()
-                if (finalized.isNotEmpty()) {
-                    finalizedText = if (smartMode) {
-                        finalized
-                    } else {
-                        appendSegment(finalizedText, finalized)
-                    }
-                    interimText = ""
-                    updatedText = combinedText()
-                    if (finishing) {
-                        finalReceivedAfterEnd = true
-                        shouldCountDown = true
+                val inputTx = serverContent.optJSONObject("inputTranscription")
+                if (inputTx != null) {
+                    val finalized = inputTx.optString("text").trim()
+                    if (voiceEdit) {
+                        receivedFinalTranscription = true
+                        finalizedText = finalized
+                        interimText = ""
+                        updatedText = finalized
+                        if (finishing) {
+                            finalReceivedAfterEnd = true
+                            shouldCountDown = true
+                        }
+                    } else if (finalized.isNotEmpty()) {
+                        finalizedText = if (smartMode) {
+                            finalized
+                        } else {
+                            appendSegment(finalizedText, finalized)
+                        }
+                        interimText = ""
+                        updatedText = combinedText()
+                        if (finishing) {
+                            finalReceivedAfterEnd = true
+                            shouldCountDown = true
+                        }
                     }
                 }
 
@@ -209,7 +226,7 @@ internal class GeminiLiveTranscribeClient(
                 if (finishing && (serverContent.optBoolean("turnComplete", false) ||
                         serverContent.optBoolean("generationComplete", false))
                 ) {
-                    if (finalReceivedAfterEnd || combinedText().isNotEmpty()) {
+                    if (finalReceivedAfterEnd || receivedFinalTranscription || combinedText().isNotEmpty()) {
                         shouldCountDown = true
                     }
                 }
@@ -218,6 +235,9 @@ internal class GeminiLiveTranscribeClient(
             updatedText?.let { listener.onTranscriptUpdate(it) }
             if (shouldCountDown) finishLatch.countDown()
         }
+
+        private fun endSignalMessage(): String =
+            if (voiceEdit) activityEndMessage() else audioStreamEndMessage()
 
         private fun combinedText(): String = when {
             finalizedText.isEmpty() -> interimText
@@ -250,10 +270,14 @@ internal class GeminiLiveTranscribeClient(
         smartMode: Boolean,
         glossary: String,
         usage: GeminiUsageTracker? = null,
+        sourceText: String? = null,
         listener: Listener
     ): Session {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
+        val normalizedSource = normalizeSourceText(sourceText)
+        val isVoiceEdit = normalizedSource != null
+        val effectiveSmart = smartMode || isVoiceEdit
         usage?.recordRequest(MODEL_ID)
         val socket = try {
             GeminiLiveWebSocket.connect(
@@ -267,12 +291,12 @@ internal class GeminiLiveTranscribeClient(
             throw VoiceError.NetworkError
         }
         try {
-            socket.sendText(setupMessage(smartMode, language.codes, glossary))
+            socket.sendText(setupMessage(effectiveSmart, language.codes, glossary, normalizedSource))
         } catch (_: IOException) {
             socket.close()
             throw VoiceError.NetworkError
         }
-        return Session(socket, smartMode, listener).also { it.start() }
+        return Session(socket, effectiveSmart, voiceEdit = isVoiceEdit, listener = listener).also { it.start() }
     }
 
     companion object {
@@ -280,14 +304,30 @@ internal class GeminiLiveTranscribeClient(
         const val LIVE_WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val MAX_BUFFERED_CHUNKS = 60
+        const val MAX_SOURCE_TEXT_BYTES = 60_000
+
+        fun normalizeSourceText(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val bytes = raw.toByteArray(Charsets.UTF_8)
+            if (bytes.size <= MAX_SOURCE_TEXT_BYTES) return raw
+            var end = MAX_SOURCE_TEXT_BYTES
+            // Avoid splitting a multi-byte UTF-8 sequence (continuation bytes are 10xxxxxx).
+            while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) {
+                end--
+            }
+            return String(bytes, 0, end, Charsets.UTF_8).ifBlank { null }
+        }
 
         fun setupMessage(
             smartMode: Boolean,
             languageCodes: List<String>,
-            glossary: String
+            glossary: String,
+            sourceText: String? = null
         ): String {
+            val normalizedSource = normalizeSourceText(sourceText)
+            val effectiveSmart = smartMode || normalizedSource != null
             val transcriptionConfig = JSONObject()
-                .put("mode", if (smartMode) "SMART" else "VERBATIM")
+                .put("mode", if (effectiveSmart) "SMART" else "VERBATIM")
             if (languageCodes.isNotEmpty()) {
                 transcriptionConfig.put("languageCodes", JSONArray(languageCodes))
             }
@@ -295,12 +335,36 @@ internal class GeminiLiveTranscribeClient(
             if (terms.isNotEmpty()) {
                 transcriptionConfig.put("customVocabulary", JSONArray(terms))
             }
+            if (normalizedSource != null) {
+                transcriptionConfig.put("sourceText", normalizedSource)
+            }
             val setup = JSONObject()
                 .put("model", "models/$MODEL_ID")
                 .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
                 .put("inputAudioTranscription", transcriptionConfig)
+            if (normalizedSource != null) {
+                setup.put(
+                    "realtimeInputConfig",
+                    JSONObject().put(
+                        "automaticActivityDetection",
+                        JSONObject().put("disabled", true)
+                    )
+                )
+            }
             return JSONObject().put("setup", setup).toString()
         }
+
+        fun activityStartMessage(): String =
+            JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("activityStart", JSONObject())
+            ).toString()
+
+        fun activityEndMessage(): String =
+            JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("activityEnd", JSONObject())
+            ).toString()
 
         fun audioChunkMessage(pcm16kMono: ByteArray): String =
             JSONObject().put(

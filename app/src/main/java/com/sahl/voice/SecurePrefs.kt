@@ -100,6 +100,9 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var smartTranscription: Boolean
         get() = prefs.getBoolean("smart_transcription", true)
         set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }
+    var voiceEditing: Boolean
+        get() = prefs.getBoolean("voice_editing", true)
+        set(value) { prefs.edit().putBoolean("voice_editing", value).apply() }
     var dictationLanguage: DictationLanguage
         get() = runCatching {
             DictationLanguage.valueOf(prefs.getString("dictation_language", DictationLanguage.AUTO.name)!!)
