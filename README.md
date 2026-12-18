@@ -1,32 +1,37 @@
-# Sahl Voice
+﻿<div align="center">
+  <img src="docs/banner.svg" alt="Sahl Voice Â· Ø³Ù‡Ù„ Ù„Ù„ØµÙˆØª" width="100%"/><br/><br/>
+  <a href="https://github.com/AliSherif1309/SahlVoice/releases/latest"><img src="https://img.shields.io/github/v/release/AliSherif1309/SahlVoice?label=Download%20APK&color=0B5D4B&style=for-the-badge" alt="Download APK"/></a>
+  <a href="https://github.com/AliSherif1309/SahlVoice/actions"><img src="https://img.shields.io/github/actions/workflow/status/AliSherif1309/SahlVoice/release.yml?label=Build&color=1E8A70&style=for-the-badge" alt="Build"/></a>
+  <img src="https://img.shields.io/badge/Language-Arabic%20%26%20English-D4AF37?style=for-the-badge" alt="Arabic & English"/>
+  <img src="https://img.shields.io/badge/Privacy-Ad-Free%20%26%20Private-073D32?style=for-the-badge" alt="Ad-Free & Private"/>
+</div>
 
-Minimal Android voice keyboard (`com.sahl.voice`), Phase 1 MVP. Android 8+; Kotlin, Java 17, compile/target SDK 35. Pure platform Views with **no third-party runtime dependencies**.
+## âœ¨ Highlights
 
-## Setup
+| Feature | What it gives you |
+|---|---|
+| ðŸŽ™ï¸ **Live Streaming & Voice Editing** | Type words as you speak via **Gemini Transcribe Live 1**, remove vocal filler words automatically, and edit selected text by voice (e.g. *"make this shorter"*). |
+| ðŸŽ¯ **My Voice Only** | Record a 5â€“8 second voice sample to lock onto your voice and ignore nearby chatter using speaker isolation and voiceprint matching. |
+| ðŸŒ **Chat, Formal & Translate Modes** | Dictate naturally in **Egyptian Arabic + English** mixed speech with Arabic script preservation, custom glossary hints, smart punctuation, and auto-stop on silence. |
+| ðŸ” **Your Keys, Private by Design** | Gemini primary (with quick model presets or custom ID) plus optional **Groq** batch fallback. API keys are encrypted with **Android Keystore AES-GCM**, excluded from backups, password fields are blocked, and temporary audio is cleared after use. |
+| ðŸ“² **Obsidian Studio & In-App Updater** | Pure platform Android Views with zero third-party runtime dependencies, English & Arabic RTL, live equalizer, optional local history (up to 20 transcripts), daily Gemini usage counter, Sahl Union strip, and automatic GitHub Releases updates. |
 
-Install the debug APK from the Android workflow artifact. Open Sahl Voice, grant microphone access, enable the keyboard in system settings, then select it. Save your own Gemini API key, select a model and test the connection. The default is `gemini-3.5-flash-lite`; quick presets and a custom model ID are available. Model access and billing depend on your Google API account.
+## ðŸ“² Install in Seconds
 
-Choose Chat, Formal or Translate; record, then tap Stop and send. Only the final text is inserted into the current editor. Retry uses the same temporary recording with the selected mode. Cancel, leaving the keyboard or changing editor removes the recording and invalidates outstanding results. At the two-minute limit, recording stops and waits for an explicit Send recording tap. Password fields disable dictation. System, English and Arabic app languages are supported.
+1. Tap **Download Latest APK** above.
+2. Open the downloaded `.apk` file on your Android phone to install.
+3. Open **Sahl Voice**, grant microphone access, enable & select the keyboard, and save your Gemini API key (optional Groq key for fallback).
+4. **Sahl Voice** checks for new releases automatically and installs updates in one tap.
 
-Audio is sent to Google Gemini only after Stop and send, Send recording or Retry. Test Connection sends a small text prompt. Review Google's API data terms before dictating sensitive material. The API key is stored using Android Keystore AES-GCM, excluded from backups, sent only through `x-goog-api-key`, and never logged. Temporary audio stays in private cache until success, cancellation or keyboard departure; interrupted-process leftovers are removed at next service startup. No Accessibility service, history database, glossary or fallback provider.
+## ðŸ› ï¸ Build & Test
 
-## Build and verification
+Requires JDK 17 and Android SDK 35:
 
-Use JDK 17 and Android SDK 35:
-
-```
+```bash
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-CI runs those tasks for pushes and pull requests and uploads the debug APK. JVM tests cover JSON payloads, model path validation, header-only authentication, transport settings, response extraction, HTTP and parsing failures, and EN/AR key and placeholder parity.
+ðŸŒ¿ The Sahl Apps Family Â· Ø¹Ø§Ø¦Ù„Ø© ØªØ·Ø¨ÙŠÙ‚Ø§Øª Ø³Ù‡Ù„  
+A calm, ad-free, bilingual (Arabic & English) suite of everyday Android apps crafted in Emerald & Gold:
 
-Device acceptance checks (require a device and your API key):
-
-- Follow all three setup actions; return to verify live status updates.
-- Dictate Egyptian Arabic mixed with English in WhatsApp, Outlook and Teams; try all three modes.
-- Verify dark/light appearance, Arabic RTL and keyboard switching, spacing, newline and held backspace.
-- Deny microphone permission, remove the key, use an invalid model, disconnect the network and exercise Retry/Cancel.
-- Switch fields/apps while transcribing; confirm no text reaches the new editor and cached audio is deleted.
-- Rotate, hide the keyboard and restart the app; confirm locale and settings persist and password fields block recording.
-
-Accuracy, model connectivity, OEM audio recording and real editor behavior require these device checks; CI does not simulate a live Gemini account.
+ðŸŽ¨ Sahl Theme Â· ðŸ•Œ Sahl Adhan Â· ðŸ§­ Sahl Qibla Â· ðŸ“ž Sahl Phone Â· ðŸ‘¤ Sahl Contacts Â· ðŸ’¬ Sahl Messages Â· âœ… Sahl Tasks Â· ðŸ“· Sahl Camera Â· ðŸ–¼ï¸ Sahl Gallery Â· ðŸ“ Sahl Files Â· ðŸ“„ Sahl PDF Â· ðŸ› ï¸ Sahl Tools Â· â˜ï¸ Sahl Sync Â· ðŸ“º Sahl TV
