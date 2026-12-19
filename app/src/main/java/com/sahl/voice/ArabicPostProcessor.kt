@@ -6,13 +6,21 @@ internal object ArabicPostProcessor {
         "(?:https?://\\S+|www\\.\\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})",
         RegexOption.IGNORE_CASE
     )
-    private val INSHALLAH = Regex("(?<![\\u0621-\\u064A])[اإ]ن\\s+شاء\\s+الل[هة](?![\\u0621-\\u064A])")
     private val SPACE_BEFORE_ARABIC_PUNCT = Regex("[ \\t]+([؟،.])")
-    private val SPACE_BEFORE_LATIN_Q_OR_COMMA = Regex("[ \\t]+([?,])")
 
+    fun containsArabic(text: String): Boolean = ARABIC_CHAR.containsMatchIn(text)
+
+    fun shouldPolishLiveChat(mode: DictationMode, text: String, hasGeminiKey: Boolean): Boolean =
+        mode == DictationMode.CHAT && hasGeminiKey && containsArabic(text)
+
+    /**
+     * Deterministic script-punctuation normalization only (no hardcoded word-replacement dictionary).
+     * Converts Latin `?` and `,` to Arabic `؟` and `،` when adjacent to Arabic script and trims
+     * extra spaces before Arabic punctuation while leaving URLs, emails, numbers, and English intact.
+     */
     fun process(text: String): String {
         if (text.isBlank()) return text
-        if (!ARABIC_CHAR.containsMatchIn(text)) return text
+        if (!containsArabic(text)) return text
 
         val placeholders = mutableListOf<String>()
         var result = PROTECTED_TOKEN.replace(text) { match ->
@@ -21,13 +29,8 @@ internal object ArabicPostProcessor {
             token
         }
 
-        result = INSHALLAH.replace(result, "إن شاء الله")
         result = convertAdjacentPunctuation(result)
         result = SPACE_BEFORE_ARABIC_PUNCT.replace(result, "$1")
-        result = SPACE_BEFORE_LATIN_Q_OR_COMMA.replace(result) { match ->
-            // Only strip space if the punctuation was left Latin next to Arabic? Keep safe: strip only if Arabic punct.
-            match.value
-        }
 
         placeholders.forEachIndexed { index, original ->
             result = result.replace("\uE000${index}\uE001", original)

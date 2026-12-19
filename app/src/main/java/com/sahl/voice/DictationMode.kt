@@ -1,17 +1,22 @@
 package com.sahl.voice
 
 private const val ARABIC_CHAT_PROOFREADING_RULE =
-    "Strictly enforce Arabic orthography and punctuation: " +
-        "correct hamzas (أ/إ/آ/ء/ئ/ؤ) e.g. إن شاء الله, أخبارك, إيه, حالياً; " +
-        "correct taa marbuta (ة) vs haa (ه) e.g. ظاهرة, تأشيرة, مشكلة vs عليه, فيه, كده; " +
-        "correct alif maqsura (ى) vs yaa (ي) e.g. على, إلى, في; " +
-        "use Arabic punctuation (؟, ،, .) instead of Latin ? or , inside Arabic sentences; " +
-        "and fix obvious ASR stutters or missing conjunctions cleanly without altering meaning."
+    "Mandatory Arabic Orthography (ZERO EXCEPTIONS): Proofread EVERY Arabic word in the final text — " +
+        "restore ALL missing hamzas (أ/إ/آ/ء/ئ/ؤ) even on colloquial words, " +
+        "fix EVERY Taa Marbuta (ة) vs Haa (ه), " +
+        "fix Alif Maqsura (ى) vs Yaa (ي), " +
+        "and use Arabic punctuation (؟, ،, .) instead of Latin ? or , inside Arabic text. " +
+        "Fix obvious ASR stutters or missing conjunctions cleanly without altering meaning. " +
+        "Calibration example: \"عامل ايه? اخبارك? هتسافر امتى ان شاء الله التأشيره ظاهره\" -> " +
+        "\"عامل إيه؟ أخبارك؟ هتسافر إمتى إن شاء الله؟ التأشيرة ظاهرة.\""
 
 private const val ARABIC_FORMAL_PROOFREADING_RULE =
-    "Apply full Arabic proofreading: proper Modern Standard Arabic (MSA) grammar, syntax, " +
-        "hamzas (أ/إ/آ/ء/ئ/ؤ), taa marbuta (ة) vs haa (ه), alif maqsura (ى) vs yaa (ي), " +
-        "tanween, and Arabic punctuation (؟, ،, .)."
+    "Mandatory Arabic Orthography (ZERO EXCEPTIONS): Apply full Arabic proofreading to EVERY Arabic word — " +
+        "proper Modern Standard Arabic (MSA) grammar, syntax, tanween, " +
+        "restore ALL missing hamzas (أ/إ/آ/ء/ئ/ؤ), " +
+        "fix EVERY Taa Marbuta (ة) vs Haa (ه), " +
+        "fix Alif Maqsura (ى) vs Yaa (ي), " +
+        "and use Arabic punctuation (؟, ،, .) instead of Latin ? or , inside Arabic text."
 
 enum class DictationMode(val label: Int, val prompt: String) {
     CHAT(

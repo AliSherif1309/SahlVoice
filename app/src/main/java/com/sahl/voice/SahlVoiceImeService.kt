@@ -653,7 +653,28 @@ class SahlVoiceImeService : InputMethodService() {
                 if (voiceEditSource != null) {
                     VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
                 } else if (selectedMode == DictationMode.CHAT) {
-                    VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
+                    if (ArabicPostProcessor.shouldPolishLiveChat(selectedMode, rawTranscript, geminiKey.isNotBlank())) {
+                        handler.post {
+                            if (token == generation && ::status.isInitialized) {
+                                status.setText(R.string.polishing)
+                            }
+                        }
+                        val polished = runCatching {
+                            geminiClient.streamTextTransform(
+                                geminiKey,
+                                geminiModel,
+                                selectedMode,
+                                rawTranscript,
+                                glossary,
+                                usage,
+                                removeFillers = smartCleanup
+                            ) {}
+                        }.getOrNull()
+                        val finalText = polished?.takeIf { it.isNotBlank() } ?: rawTranscript
+                        VoiceTranscript(cleanTranscript(finalText, smartCleanup), VoiceProvider.GEMINI)
+                    } else {
+                        VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
+                    }
                 } else {
                     handler.post {
                         if (token == generation && ::status.isInitialized) {
