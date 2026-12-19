@@ -756,8 +756,10 @@ class SahlVoiceImeService : InputMethodService() {
     }
 
     private fun cleanTranscript(text: String, smartCleanup: Boolean): String {
-        if (!smartCleanup) return text
-        return TranscriptCleaner.removeFillers(text).ifEmpty { throw VoiceError.EmptyTranscript }
+        val base = if (smartCleanup) TranscriptCleaner.removeFillers(text) else text
+        return ArabicPostProcessor.process(base).ifEmpty {
+            if (smartCleanup) throw VoiceError.EmptyTranscript else base
+        }
     }
 
     private fun deliverTranscriptionResult(
@@ -790,11 +792,12 @@ class SahlVoiceImeService : InputMethodService() {
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.INSERTED)
                     showTranscribed(transcript.provider, edited)
                 } else {
-                    pendingTranscript = transcript
+                    val polished = transcript.copy(text = ArabicPostProcessor.process(transcript.text))
+                    pendingTranscript = polished
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
                     if (::livePreview.isInitialized) {
-                        livePreview.text = transcript.text
+                        livePreview.text = polished.text
                         livePreview.visibility = View.VISIBLE
                     }
                     render(R.string.status_ready)

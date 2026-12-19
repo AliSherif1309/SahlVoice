@@ -1,13 +1,32 @@
 package com.sahl.voice
 
+private const val ARABIC_CHAT_PROOFREADING_RULE =
+    "Strictly enforce Arabic orthography and punctuation: " +
+        "correct hamzas (أ/إ/آ/ء/ئ/ؤ) e.g. إن شاء الله, أخبارك, إيه, حالياً; " +
+        "correct taa marbuta (ة) vs haa (ه) e.g. ظاهرة, تأشيرة, مشكلة vs عليه, فيه, كده; " +
+        "correct alif maqsura (ى) vs yaa (ي) e.g. على, إلى, في; " +
+        "use Arabic punctuation (؟, ،, .) instead of Latin ? or , inside Arabic sentences; " +
+        "and fix obvious ASR stutters or missing conjunctions cleanly without altering meaning."
+
+private const val ARABIC_FORMAL_PROOFREADING_RULE =
+    "Apply full Arabic proofreading: proper Modern Standard Arabic (MSA) grammar, syntax, " +
+        "hamzas (أ/إ/آ/ء/ئ/ؤ), taa marbuta (ة) vs haa (ه), alif maqsura (ى) vs yaa (ي), " +
+        "tanween, and Arabic punctuation (؟, ،, .)."
+
 enum class DictationMode(val label: Int, val prompt: String) {
     CHAT(
         R.string.chat,
         "Faithfully transcribe the exact spoken words in natural Egyptian Arabic, other Arabic, or English, " +
-            "preserving Arabic-English code-switching. Never replace a spoken word, proper noun, or kinship term " +
-            "with a more common word, idiom, or phrase. Preserve the original meaning and spoken terms. Add punctuation."
+            "preserving Arabic-English code-switching. Preserve the speaker's natural dialect (e.g. Egyptian Arabic)—" +
+            "NEVER convert casual chat into stiff Modern Standard Arabic (MSA). Never replace a spoken word, proper noun, or kinship term " +
+            "with a more common word, idiom, or phrase. Preserve the original meaning and spoken terms. Add punctuation. " +
+            ARABIC_CHAT_PROOFREADING_RULE
     ),
-    FORMAL(R.string.formal, "Transcribe and polish the audio into concise professional Arabic or English matching the spoken language, ready for work emails and formal messages. Preserve the meaning."),
+    FORMAL(
+        R.string.formal,
+        "Transcribe and polish the audio into concise professional Arabic or English matching the spoken language, ready for work emails and formal messages. " +
+            "Preserve the meaning. " + ARABIC_FORMAL_PROOFREADING_RULE
+    ),
     TRANSLATE(R.string.translate, "Translate the audio bidirectionally: Arabic speech becomes natural idiomatic English; English speech becomes natural clear Arabic. For mixed speech use the opposite of the dominant language. Preserve meaning.");
     fun instruction(
         removeFillers: Boolean = true,
@@ -30,8 +49,8 @@ enum class DictationMode(val label: Int, val prompt: String) {
 
     fun textTransformInstruction(removeFillers: Boolean = true): String {
         val task = when (this) {
-            CHAT -> "Return the text with clean punctuation and exact wording."
-            FORMAL -> "Polish this transcript into concise, professional Arabic or English matching the spoken language, ready for work emails and formal messages. Preserve the exact meaning."
+            CHAT -> "Return the text with clean punctuation and exact wording. Preserve the speaker's natural dialect (never convert casual Arabic into stiff MSA). $ARABIC_CHAT_PROOFREADING_RULE"
+            FORMAL -> "Polish this transcript into concise, professional Arabic or English matching the spoken language, ready for work emails and formal messages. Preserve the exact meaning. $ARABIC_FORMAL_PROOFREADING_RULE"
             TRANSLATE -> "Translate this transcript bidirectionally: Arabic becomes natural idiomatic English; English becomes natural clear Arabic. For mixed text, translate into the opposite of the dominant language. Preserve meaning."
         }
         val fillerRule = if (removeFillers) " $FILLER_OMISSION_RULE" else ""
