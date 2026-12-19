@@ -83,6 +83,20 @@ class SahlVoiceImeService : InputMethodService() {
     private var job: Future<*>? = null
     private var blocked = false
     private var deleting = false
+    private var stageDownAt = 0L
+    private var holdStartedRecording = false
+    private val holdStartRunnable = Runnable {
+        if (dictationState == ImeDictationState.IDLE && !busy && !blocked && !recording) {
+            holdStartedRecording = true
+            performReadyHaptic()
+            begin()
+        }
+    }
+    private val insertedFeedbackReset = Runnable {
+        if (dictationState == ImeDictationState.IDLE && !recording && !busy && ::status.isInitialized) {
+            render(if (activeSelectionForVoiceEdit() != null) R.string.voice_edit_ready else R.string.idle)
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (!recording) return
@@ -154,7 +168,20 @@ class SahlVoiceImeService : InputMethodService() {
             modes.add(pill)
             strip.addView(pill, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 38), 1f))
         }
-        panel.addView(strip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
+        val settingsBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.open_setup) { openSetup() }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8))
+            minimumWidth = SahlUi.dp(ui, 36)
+            minimumHeight = SahlUi.dp(ui, 36)
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
+        }
+        val topBar = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topBar.addView(strip, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(settingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 38)).apply { marginStart = SahlUi.dp(ui, 6) })
+        panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
         updateModes()
         statusIcon = ImageView(ui).apply {
             setImageResource(R.drawable.ic_check)
@@ -238,6 +265,36 @@ class SahlVoiceImeService : InputMethodService() {
             }
         }.apply {
             background = SahlUi.shape(SahlUi.EMERALD, 1000f)
+            setOnTouchListener { view, event ->
+                if (!view.isEnabled) return@setOnTouchListener false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        stageDownAt = SystemClock.elapsedRealtime()
+                        holdStartedRecording = false
+                        if (dictationState == ImeDictationState.IDLE && !busy && !blocked) {
+                            handler.postDelayed(holdStartRunnable, ImeDictationStateMachine.HOLD_TO_TALK_THRESHOLD_MS)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        handler.removeCallbacks(holdStartRunnable)
+                        val gesture = ImeDictationStateMachine.classifyStageGesture(SystemClock.elapsedRealtime() - stageDownAt)
+                        if (holdStartedRecording || (gesture == StageGesture.HOLD_RELEASE && recording && dictationState == ImeDictationState.LISTENING)) {
+                            holdStartedRecording = false
+                            if (recording) stopAndSend()
+                        } else {
+                            view.performClick()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        handler.removeCallbacks(holdStartRunnable)
+                        holdStartedRecording = false
+                        true
+                    }
+                    else -> false
+                }
+            }
         }
         stageFrame.addView(stage, FrameLayout.LayoutParams(SahlUi.dp(ui, 68), SahlUi.dp(ui, 68), Gravity.CENTER))
         micWrap.addView(stageFrame, LinearLayout.LayoutParams(SahlUi.dp(ui, 88), SahlUi.dp(ui, 88)))
@@ -265,16 +322,11 @@ class SahlVoiceImeService : InputMethodService() {
         retry = SahlUi.primaryButton(ui, getStringFromUi(R.string.retry)) { sendCached() }
         panel.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
         val utilities = LinearLayout(ui).apply { orientation = LinearLayout.HORIZONTAL }
-        val utilGap = SahlUi.dp(ui, 6)
+        val utilGap = SahlUi.dp(ui, 8)
         utilities.addView(SahlUi.icon(ui, R.drawable.ic_space, R.string.space) { currentInputConnection?.commitText(" ", 1) },
-            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f).apply { marginEnd = utilGap })
+            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 2.6f).apply { marginEnd = utilGap })
         utilities.addView(SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) { currentInputConnection?.commitText("\n", 1) },
-            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f).apply { marginEnd = utilGap })
-        utilities.addView(SahlUi.button(ui, getStringFromUi(R.string.open_setup)) { openSetup() }.apply {
-            textSize = 13f
-            minHeight = SahlUi.dp(ui, 44)
-            minimumHeight = SahlUi.dp(ui, 44)
-        }, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1.4f))
+            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f))
         panel.addView(utilities, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4) })
         // Only bottom/side system insets belong to an IME window, never the status bar.
         panel.setOnApplyWindowInsetsListener { v, insets ->
@@ -817,12 +869,16 @@ class SahlVoiceImeService : InputMethodService() {
                     pendingTranscript = polished
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
-                    if (::livePreview.isInitialized) {
-                        livePreview.text = polished.text
-                        livePreview.visibility = View.VISIBLE
+                    if (ImeDictationStateMachine.shouldAutoInsert(prefs.autoInsertAfterPolish, dictationState)) {
+                        insertTranscript(connection, polished, edited, autoInserted = true)
+                    } else {
+                        if (::livePreview.isInitialized) {
+                            livePreview.text = polished.text
+                            livePreview.visibility = View.VISIBLE
+                        }
+                        render(R.string.status_ready)
+                        performReadyHaptic()
                     }
-                    render(R.string.status_ready)
-                    performReadyHaptic()
                 }
                 if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
             }, { error ->
@@ -879,14 +935,34 @@ class SahlVoiceImeService : InputMethodService() {
         status.text = ui.getString(labelRes, getStringFromUi(provider.label))
     }
 
-    private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript, edited: Boolean = false) {
+    private fun insertTranscript(
+        connection: InputConnection,
+        transcript: VoiceTranscript,
+        edited: Boolean = false,
+        autoInserted: Boolean = false
+    ) {
         if (runCatching { commit(connection, transcript.text) }.getOrDefault(false)) {
             pendingTranscript = null
             pendingEdited = false
             editSourceText = null
             dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.INSERTED)
             if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
-            showTranscribed(transcript.provider, edited)
+            if (autoInserted) {
+                performReadyHaptic()
+                render(R.string.status_inserted)
+                if (::statusIcon.isInitialized) {
+                    statusIcon.visibility = View.VISIBLE
+                    statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+                        if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD
+                    )
+                }
+                status.setTextColor(if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD)
+                status.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                handler.removeCallbacks(insertedFeedbackReset)
+                handler.postDelayed(insertedFeedbackReset, 1400L)
+            } else {
+                showTranscribed(transcript.provider, edited)
+            }
         } else {
             render(R.string.commit_error)
         }
@@ -904,9 +980,10 @@ class SahlVoiceImeService : InputMethodService() {
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
         generation++; job?.cancel(true); job = null; pendingTranscript = null; pendingEdited = false; busy = false; recording = false; awaitingSend = false
+        holdStartedRecording = false
         dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.CANCELLED)
         liveActive = false; closeLiveSession(); editSourceText = null
-        handler.removeCallbacks(tick); stopDeleting()
+        handler.removeCallbacks(tick); handler.removeCallbacks(holdStartRunnable); handler.removeCallbacks(insertedFeedbackReset); stopDeleting()
         if (::stageHalo.isInitialized) stageHalo.setState(ImeDictationState.IDLE)
         if (::statusIcon.isInitialized) statusIcon.visibility = View.GONE
         if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }

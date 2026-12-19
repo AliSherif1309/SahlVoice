@@ -1,6 +1,8 @@
 package com.sahl.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImeDictationStateTest {
@@ -64,5 +66,24 @@ class ImeDictationStateTest {
             ImeDictationState.READY,
             ImeDictationStateMachine.next(ImeDictationState.LISTENING, ImeDictationEvent.TRANSCRIPT_READY)
         )
+    }
+
+    @Test
+    fun autoInsertDecisionHonorsPreferenceAndState() {
+        assertTrue(ImeDictationStateMachine.shouldAutoInsert(true, ImeDictationState.READY))
+        assertFalse(ImeDictationStateMachine.shouldAutoInsert(false, ImeDictationState.READY))
+        assertFalse(ImeDictationStateMachine.shouldAutoInsert(true, ImeDictationState.PROCESSING))
+        assertFalse(ImeDictationStateMachine.shouldAutoInsert(true, ImeDictationState.LISTENING))
+        assertFalse(ImeDictationStateMachine.shouldAutoInsert(true, ImeDictationState.IDLE))
+    }
+
+    @Test
+    fun classifiesQuickTapVsHoldToTalkGesture() {
+        assertEquals(StageGesture.QUICK_TAP, ImeDictationStateMachine.classifyStageGesture(0L))
+        assertEquals(StageGesture.QUICK_TAP, ImeDictationStateMachine.classifyStageGesture(200L))
+        assertEquals(StageGesture.QUICK_TAP, ImeDictationStateMachine.classifyStageGesture(349L))
+        assertEquals(StageGesture.HOLD_RELEASE, ImeDictationStateMachine.classifyStageGesture(350L))
+        assertEquals(StageGesture.HOLD_RELEASE, ImeDictationStateMachine.classifyStageGesture(800L))
+        assertEquals(StageGesture.HOLD_RELEASE, ImeDictationStateMachine.classifyStageGesture(2500L))
     }
 }
