@@ -1,6 +1,8 @@
 package com.sahl.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArabicPostProcessorTest {
@@ -13,15 +15,9 @@ class ArabicPostProcessorTest {
     }
 
     @Test
-    fun fixesInshallahVariants() {
-        assertEquals(
-            "هشوفك بكرة إن شاء الله.",
-            ArabicPostProcessor.process("هشوفك بكرة ان شاء الله.")
-        )
-        assertEquals(
-            "إن شاء الله نخلص بدري، تمام؟",
-            ArabicPostProcessor.process("ان شاء اللة نخلص بدري , تمام ?")
-        )
+    fun doesNotReplaceWordsWithHardcodedDictionary() {
+        val raw = "ان شاء الله التأشيره ظاهره"
+        assertEquals(raw, ArabicPostProcessor.process(raw))
     }
 
     @Test
@@ -78,5 +74,17 @@ class ArabicPostProcessorTest {
     fun handlesBlankAndEmpty() {
         assertEquals("", ArabicPostProcessor.process(""))
         assertEquals("   ", ArabicPostProcessor.process("   "))
+    }
+
+    @Test
+    fun detectsArabicAndLiveChatPolishRouting() {
+        assertTrue(ArabicPostProcessor.containsArabic("عامل إيه"))
+        assertFalse(ArabicPostProcessor.containsArabic("Hello world"))
+
+        assertTrue(ArabicPostProcessor.shouldPolishLiveChat(DictationMode.CHAT, "عامل ايه?", hasGeminiKey = true))
+        assertTrue(ArabicPostProcessor.shouldPolishLiveChat(DictationMode.CHAT, "اعمل update", hasGeminiKey = true))
+        assertFalse(ArabicPostProcessor.shouldPolishLiveChat(DictationMode.CHAT, "Hello world", hasGeminiKey = true))
+        assertFalse(ArabicPostProcessor.shouldPolishLiveChat(DictationMode.CHAT, "عامل ايه?", hasGeminiKey = false))
+        assertFalse(ArabicPostProcessor.shouldPolishLiveChat(DictationMode.FORMAL, "عامل ايه?", hasGeminiKey = true))
     }
 }
