@@ -4,7 +4,8 @@ internal enum class ImePanelMode {
     VOICE,
     KEYBOARD,
     NUMPAD,
-    EMOJI
+    EMOJI,
+    CLIPBOARD
 }
 
 internal enum class KeyboardLanguage {

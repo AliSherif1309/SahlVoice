@@ -209,4 +209,18 @@
     <string name="kb_action_done">Done</string>
     <string name="kb_action_next">Next</string>
     <string name="kb_action_go">Go</string>
+    <string name="auto_correct_space">Auto-correct on Space</string>
+    <string name="auto_correct_space_desc">Correct high-confidence typos when pressing Space (Backspace reverts)</string>
+    <string name="clear_learned_words">Clear learned words</string>
+    <string name="clear_learned_words_confirm">Remove all locally learned words and suggestions?</string>
+    <string name="confirm_clear">Clear now</string>
+    <string name="learned_words_cleared">Learned words cleared</string>
+    <string name="panel_clipboard">Clipboard</string>
+    <string name="clipboard_empty">No copied text clips yet</string>
+    <string name="clipboard_clear_unpinned">Clear unpinned</string>
+    <string name="clipboard_pin">Pin clip</string>
+    <string name="clipboard_unpin">Unpin clip</string>
+    <string name="clipboard_delete">Delete clip</string>
+    <string name="clipboard_pinned_badge">Pinned</string>
+    <string name="kb_toggle_ai">AI actions</string>
 </resources>
