@@ -73,7 +73,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 JSONObject().put(
                     "text",
                     when {
-                        sourceText != null -> sourceText
+                        sourceText != null -> "<transcript>\n$sourceText\n</transcript>"
                         audio == null -> "Reply with OK."
                         else -> "Process this audio using the system instruction."
                     }
@@ -267,10 +267,17 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     internal fun streamTextTransform(
         key: String, model: String, mode: DictationMode, transcript: String, glossary: String,
         usage: GeminiUsageTracker, removeFillers: Boolean = true, onChunk: (String) -> Unit
-    ) = execute(
-        key, model, mode, audio = null, glossary = glossary, usage = usage, onChunk = onChunk,
-        sourceText = transcript, removeFillers = removeFillers
-    )
+    ): String {
+        val raw = execute(
+            key, model, mode, audio = null, glossary = glossary, usage = usage,
+            onChunk = { chunk ->
+                val cleaned = stripTranscriptTags(chunk)
+                if (cleaned.isNotEmpty()) onChunk(cleaned)
+            },
+            sourceText = transcript, removeFillers = removeFillers
+        )
+        return stripTranscriptTags(raw).trim()
+    }
 
     internal fun streamVoiceEdit(
         key: String, model: String, mode: DictationMode, audio: ByteArray, sourceText: String,
@@ -442,10 +449,14 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         null
     }
 
-    private companion object {
+    internal companion object {
         const val RESPONSE_LIMIT = 1_000_000
+        val TRANSCRIPT_WRAPPER_TAG = Regex("</?transcript>", RegexOption.IGNORE_CASE)
         val DAILY_REQUESTS = Regex("requests?.{0,45}(?:per.?day|daily)|(?:per.?day|daily).{0,45}requests?|\\bRPD\\b", RegexOption.IGNORE_CASE)
         val OTHER_QUOTA = Regex("per.?minute|\\b(?:RPM|TPM|TPD)\\b|tokens?", RegexOption.IGNORE_CASE)
         val NUMERIC_LIMIT = Regex("\\blimit\\s*[:=]\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
+
+        internal fun stripTranscriptTags(text: String): String =
+            TRANSCRIPT_WRAPPER_TAG.replace(text, "")
     }
 }

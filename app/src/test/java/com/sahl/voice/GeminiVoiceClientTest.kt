@@ -354,7 +354,7 @@ class GeminiVoiceClientTest {
         assertEquals(listOf("Please send the update."), chunks)
         val sentRoot = JSONObject(captured.output.toString("UTF-8"))
         val sentText = sentRoot.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text")
-        assertEquals("ابعت الـ update لو سمحت", sentText)
+        assertEquals("<transcript>\nابعت الـ update لو سمحت\n</transcript>", sentText)
         assertEquals(0, sentRoot.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getInt("thinkingBudget"))
     }
 
