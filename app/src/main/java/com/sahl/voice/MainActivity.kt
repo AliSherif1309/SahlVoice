@@ -279,6 +279,19 @@ class MainActivity : Activity() {
             }
             box.addView(autoInsertRow)
             box.addView(SahlUi.divider(this))
+            box.addView(SahlUi.text(this, getString(R.string.default_start_panel), 14f))
+            val startPanels = DefaultStartPanel.entries
+            box.addView(
+                SahlUi.segmentedControl(
+                    this,
+                    listOf(getString(R.string.start_panel_voice), getString(R.string.start_panel_keyboard)),
+                    startPanels.indexOf(prefs.defaultStartPanel).coerceAtLeast(0)
+                ) { idx ->
+                    prefs.defaultStartPanel = startPanels[idx]
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 4) }
+            )
+            box.addView(SahlUi.divider(this))
             val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
                 prefs.smartTranscription = it
             }
