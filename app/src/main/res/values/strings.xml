@@ -139,6 +139,7 @@
     <string name="lang_en_only">English only</string>
     <string name="polishing">Polishing...</string>
     <string name="translating">Translating...</string>
+    <string name="tap_to_insert">Tap arrow to insert</string>
     <string name="my_voice_only">My Voice Only</string>
     <string name="my_voice_only_subtitle">Ignore nearby people &amp; background chatter using Gemini LLM voiceprint matching</string>
     <string name="voiceprint_badge">VOICEPRINT</string>

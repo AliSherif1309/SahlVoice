@@ -43,11 +43,15 @@ class SahlVoiceImeService : InputMethodService() {
     private class StreamCommitError : Exception()
 
     private var pendingTranscript: VoiceTranscript? = null
+    private var pendingEdited = false
+    private var dictationState = ImeDictationState.IDLE
     private lateinit var prefs: SecurePrefs
     private lateinit var ui: Context
     private lateinit var stage: ImageButton
+    private lateinit var stageHalo: StageHaloView
     private lateinit var cancel: ImageButton
     private lateinit var retry: Button
+    private lateinit var statusIcon: ImageView
     private lateinit var status: TextView
     private lateinit var livePreview: TextView
     private lateinit var myVoicePill: Button
@@ -152,12 +156,19 @@ class SahlVoiceImeService : InputMethodService() {
         }
         panel.addView(strip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
         updateModes()
+        statusIcon = ImageView(ui).apply {
+            setImageResource(R.drawable.ic_check)
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.EMERALD_BRIGHT)
+            visibility = View.GONE
+            contentDescription = null
+        }
         status = SahlUi.text(ui, getStringFromUi(R.string.idle), 13.5f).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setTextColor(SahlUi.mutedInk(ui))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val statusRow = LinearLayout(ui).apply { gravity = Gravity.CENTER_VERTICAL }
+        statusRow.addView(statusIcon, LinearLayout.LayoutParams(SahlUi.dp(ui, 16), SahlUi.dp(ui, 16)).apply { marginEnd = SahlUi.dp(ui, 6) })
         statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         myVoicePill = Button(ui).apply {
             textSize = 12f
@@ -215,10 +226,21 @@ class SahlVoiceImeService : InputMethodService() {
             if (!switched) manager.showInputMethodPicker()
         }
         val micWrap = LinearLayout(ui).apply { gravity = Gravity.CENTER }
-        stage = SahlUi.icon(ui, R.drawable.ic_mic, R.string.record) { if (recording) stopAndSend() else begin() }.apply {
+        val stageFrame = FrameLayout(ui)
+        stageHalo = StageHaloView(ui).apply { visibility = View.INVISIBLE }
+        stageFrame.addView(stageHalo, FrameLayout.LayoutParams(SahlUi.dp(ui, 88), SahlUi.dp(ui, 88), Gravity.CENTER))
+        stage = SahlUi.icon(ui, R.drawable.ic_mic, R.string.record) {
+            when (dictationState) {
+                ImeDictationState.READY -> commitPendingTranscript()
+                ImeDictationState.LISTENING -> stopAndSend()
+                ImeDictationState.IDLE -> begin()
+                ImeDictationState.PROCESSING -> Unit
+            }
+        }.apply {
             background = SahlUi.shape(SahlUi.EMERALD, 1000f)
         }
-        micWrap.addView(stage, LinearLayout.LayoutParams(SahlUi.dp(ui, 68), SahlUi.dp(ui, 68)))
+        stageFrame.addView(stage, FrameLayout.LayoutParams(SahlUi.dp(ui, 68), SahlUi.dp(ui, 68), Gravity.CENTER))
+        micWrap.addView(stageFrame, LinearLayout.LayoutParams(SahlUi.dp(ui, 88), SahlUi.dp(ui, 88)))
         cancel = SahlUi.icon(ui, R.drawable.ic_cancel, R.string.cancel) { resetSession(); render(R.string.idle) }
         micWrap.addView(cancel, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 44)).apply { marginStart = SahlUi.dp(ui, 12) })
         val backspaceBtn = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
@@ -321,17 +343,43 @@ class SahlVoiceImeService : InputMethodService() {
     }
     private fun render(message: Int) {
         if (!::stage.isInitialized) return
-        status.setText(message)
-        stage.isEnabled = !busy && !blocked
-        stage.setImageResource(if (recording) R.drawable.ic_send else R.drawable.ic_mic)
-        stage.contentDescription = getStringFromUi(if (recording) R.string.send else R.string.record)
-        stage.imageTintList = android.content.res.ColorStateList.valueOf(
-            if (recording) 0xFF142A23.toInt() else android.graphics.Color.WHITE
+        val isReady = dictationState == ImeDictationState.READY
+        val isProcessing = dictationState == ImeDictationState.PROCESSING
+        val isArrow = recording || isProcessing || isReady
+        status.setText(if (isReady) R.string.status_ready else message)
+        if (::statusIcon.isInitialized) {
+            statusIcon.visibility = if (isReady) View.VISIBLE else View.GONE
+            statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD
+            )
+        }
+        status.setTextColor(
+            if (isReady) (if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD) else SahlUi.mutedInk(ui)
         )
-        stage.background = SahlUi.shape(if (recording) SahlUi.GOLD else SahlUi.EMERALD, 1000f)
-        cancel.visibility = if (recording || cached != null || pendingTranscript != null || busy) View.VISIBLE else View.GONE
+        status.typeface = if (isReady) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        stage.isEnabled = !busy && !blocked && !isProcessing
+        stage.setImageResource(if (isArrow) R.drawable.ic_send else R.drawable.ic_mic)
+        stage.contentDescription = getStringFromUi(
+            when {
+                isReady -> R.string.tap_to_insert
+                recording -> R.string.send
+                else -> R.string.record
+            }
+        )
+        stage.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (isArrow) 0xFF142A23.toInt() else android.graphics.Color.WHITE
+        )
+        stage.background = when {
+            isReady -> SahlUi.pillShape(0xFFE5BC54.toInt(), SahlUi.EMERALD_BRIGHT, SahlUi.dp(ui, 2).coerceAtLeast(2))
+            isArrow -> SahlUi.shape(0xFFE5BC54.toInt(), 1000f)
+            else -> SahlUi.shape(SahlUi.EMERALD, 1000f)
+        }
+        if (::stageHalo.isInitialized) {
+            stageHalo.setState(dictationState)
+        }
+        cancel.visibility = if (recording || isReady || cached != null || pendingTranscript != null || busy) View.VISIBLE else View.GONE
         retry.setText(if (awaitingSend) R.string.send_recording else R.string.retry)
-        retry.visibility = if (!recording && !busy && (cached != null || pendingTranscript != null) && !blocked) View.VISIBLE else View.GONE
+        retry.visibility = if (!recording && !busy && !isReady && (cached != null || pendingTranscript != null) && !blocked) View.VISIBLE else View.GONE
         level.setActive(recording)
         if (!recording) timer.text = ""
         updateModes()
@@ -377,6 +425,7 @@ class SahlVoiceImeService : InputMethodService() {
         try {
             recorder.start(useBeamforming = prefs.myVoiceOnly)
             recording = true
+            dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_LISTENING)
             started = SystemClock.elapsedRealtime()
             render(
                 when {
@@ -388,6 +437,7 @@ class SahlVoiceImeService : InputMethodService() {
             handler.post(tick)
         } catch (_: Exception) {
             recording = false
+            dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.FAILED)
             recorder.cancel()
             render(R.string.record_error)
         }
@@ -436,6 +486,7 @@ class SahlVoiceImeService : InputMethodService() {
                 }
             })
             recording = true
+            dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_LISTENING)
             started = SystemClock.elapsedRealtime()
             render(
                 when {
@@ -448,6 +499,7 @@ class SahlVoiceImeService : InputMethodService() {
         } catch (_: Exception) {
             liveActive = false
             recording = false
+            dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.FAILED)
             pcmStreamer.cancel()
             render(R.string.record_error)
             return
@@ -552,7 +604,8 @@ class SahlVoiceImeService : InputMethodService() {
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
         val voiceEditSource = editSourceText
-        awaitingSend = false; busy = true; render(if (voiceEditSource != null) R.string.editing_voice else R.string.transcribing)
+        awaitingSend = false; busy = true; dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
+        render(if (voiceEditSource != null) R.string.editing_voice else R.string.polishing)
 
         job = executor.submit {
             var streamed = false
@@ -659,7 +712,8 @@ class SahlVoiceImeService : InputMethodService() {
         val voiceEditSource = editSourceText
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
-        awaitingSend = false; busy = true; render(if (voiceEditSource != null) R.string.editing_voice else R.string.transcribing)
+        awaitingSend = false; busy = true; dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
+        render(if (voiceEditSource != null) R.string.editing_voice else R.string.polishing)
         job = executor.submit {
             var streamed = false
             val response = runCatching {
@@ -721,24 +775,38 @@ class SahlVoiceImeService : InputMethodService() {
         handler.post {
             if (!canInsert(token, connection)) return@post
             busy = false
-            if (::livePreview.isInitialized) {
-                livePreview.text = ""
-                livePreview.visibility = View.GONE
-            }
             if (streamed || response.isSuccess) {
                 cached?.delete()
                 cached = null
             }
             response.fold({ transcript ->
                 if (streamed) {
+                    if (::livePreview.isInitialized) {
+                        livePreview.text = ""
+                        livePreview.visibility = View.GONE
+                    }
                     editSourceText = null
+                    pendingEdited = false
+                    dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.INSERTED)
                     showTranscribed(transcript.provider, edited)
                 } else {
                     pendingTranscript = transcript
-                    insertTranscript(connection, transcript, edited)
+                    pendingEdited = edited
+                    dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
+                    if (::livePreview.isInitialized) {
+                        livePreview.text = transcript.text
+                        livePreview.visibility = View.VISIBLE
+                    }
+                    render(R.string.status_ready)
+                    performReadyHaptic()
                 }
                 if (historyFailed) Toast.makeText(ui, R.string.history_error, Toast.LENGTH_SHORT).show()
             }, { error ->
+                if (::livePreview.isInitialized) {
+                    livePreview.text = ""
+                    livePreview.visibility = View.GONE
+                }
+                dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.FAILED)
                 render(when {
                     streamed -> R.string.partial_transcript
                     error is StreamCommitError -> R.string.commit_error
@@ -768,6 +836,19 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
 
+    private fun performReadyHaptic() {
+        if (::stage.isInitialized) {
+            val constant = if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.VIRTUAL_KEY
+            stage.performHapticFeedback(constant)
+        }
+    }
+
+    private fun commitPendingTranscript() {
+        val connection = currentInputConnection ?: run { render(R.string.commit_error); return }
+        val transcript = pendingTranscript ?: return
+        insertTranscript(connection, transcript, pendingEdited)
+    }
+
     private fun showTranscribed(provider: VoiceProvider, edited: Boolean = false) {
         render(R.string.idle)
         val labelRes = if (edited) R.string.edited_by else R.string.transcribed_by
@@ -777,7 +858,10 @@ class SahlVoiceImeService : InputMethodService() {
     private fun insertTranscript(connection: InputConnection, transcript: VoiceTranscript, edited: Boolean = false) {
         if (runCatching { commit(connection, transcript.text) }.getOrDefault(false)) {
             pendingTranscript = null
+            pendingEdited = false
             editSourceText = null
+            dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.INSERTED)
+            if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
             showTranscribed(transcript.provider, edited)
         } else {
             render(R.string.commit_error)
@@ -795,9 +879,12 @@ class SahlVoiceImeService : InputMethodService() {
     }
     private fun stopDeleting() { deleting = false; handler.removeCallbacks(deleteRepeat) }
     private fun resetSession() {
-        generation++; job?.cancel(true); job = null; pendingTranscript = null; busy = false; recording = false; awaitingSend = false
+        generation++; job?.cancel(true); job = null; pendingTranscript = null; pendingEdited = false; busy = false; recording = false; awaitingSend = false
+        dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.CANCELLED)
         liveActive = false; closeLiveSession(); editSourceText = null
         handler.removeCallbacks(tick); stopDeleting()
+        if (::stageHalo.isInitialized) stageHalo.setState(ImeDictationState.IDLE)
+        if (::statusIcon.isInitialized) statusIcon.visibility = View.GONE
         if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
         pcmStreamer.cancel(); recorder.cancel(); cached?.delete(); cached = null
     }
