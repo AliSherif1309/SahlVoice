@@ -196,4 +196,17 @@
     <string name="emoji_cat_work">Work</string>
     <string name="emoji_cat_symbols">Symbols</string>
     <string name="emoji_recent_empty">No recent emojis yet</string>
+    <string name="default_start_panel">Default start view</string>
+    <string name="start_panel_voice">Voice</string>
+    <string name="start_panel_keyboard">Keyboard</string>
+    <string name="panel_keyboard">Keyboard</string>
+    <string name="kb_shift">Shift</string>
+    <string name="kb_switch_lang">Switch keyboard language</string>
+    <string name="kb_space_ar">العربية</string>
+    <string name="kb_space_en">English</string>
+    <string name="kb_action_send">Send</string>
+    <string name="kb_action_search">Search</string>
+    <string name="kb_action_done">Done</string>
+    <string name="kb_action_next">Next</string>
+    <string name="kb_action_go">Go</string>
 </resources>

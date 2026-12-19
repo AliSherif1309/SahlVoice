@@ -103,6 +103,16 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var recentEmojis: String
         get() = prefs.getString("recent_emojis", "") ?: ""
         set(value) { prefs.edit().putString("recent_emojis", value).apply() }
+    internal var keyboardLanguage: KeyboardLanguage
+        get() = runCatching {
+            KeyboardLanguage.valueOf(prefs.getString("keyboard_language", KeyboardLanguage.AR.name)!!)
+        }.getOrDefault(KeyboardLanguage.AR)
+        set(value) { prefs.edit().putString("keyboard_language", value.name).apply() }
+    internal var defaultStartPanel: DefaultStartPanel
+        get() = runCatching {
+            DefaultStartPanel.valueOf(prefs.getString("default_start_panel", DefaultStartPanel.VOICE.name)!!)
+        }.getOrDefault(DefaultStartPanel.VOICE)
+        set(value) { prefs.edit().putString("default_start_panel", value.name).apply() }
     var smartTranscription: Boolean
         get() = prefs.getBoolean("smart_transcription", true)
         set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }

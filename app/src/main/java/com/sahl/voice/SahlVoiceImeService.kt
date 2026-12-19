@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -63,10 +64,26 @@ class SahlVoiceImeService : InputMethodService() {
     private val quickActionButtons = mutableListOf<Button>()
     private var mode = DictationMode.CHAT
     private var panelMode = ImePanelMode.VOICE
+    private var returnPanel = ImePanelMode.VOICE
+    private var keyboardLanguage = KeyboardLanguage.AR
+    private var shiftState = ShiftState.OFF
+    private var lastShiftTapMs = 0L
     private var emojiCategory = EmojiCategory.SMILEYS
     private lateinit var voiceContainer: LinearLayout
+    private lateinit var keyboardContainer: LinearLayout
+    private lateinit var keyboardRowsHost: LinearLayout
+    private lateinit var keyboardLangBtn: Button
+    private lateinit var keyboardSpaceBtn: Button
+    private lateinit var keyboardPunctBtn: Button
+    private lateinit var keyboardEnterBtn: ImageButton
+    private lateinit var keyboardStatusHint: TextView
+    private val keyboardAiButtons = mutableListOf<Button>()
+    private var keyboardShiftBtn: ImageButton? = null
+    private val keyboardLetterButtons = mutableListOf<Pair<String, Button>>()
+    private var variantPopup: PopupWindow? = null
     private lateinit var numpadContainer: LinearLayout
     private lateinit var emojiContainer: LinearLayout
+    private lateinit var utilitiesRow: LinearLayout
     private lateinit var emojiGridHost: LinearLayout
     private val emojiTabButtons = linkedMapOf<EmojiCategory, Button>()
     private lateinit var numpadToggleBtn: Button
@@ -107,6 +124,11 @@ class SahlVoiceImeService : InputMethodService() {
     private val insertedFeedbackReset = Runnable {
         if (dictationState == ImeDictationState.IDLE && !recording && !busy && ::status.isInitialized) {
             render(if (activeSelectionForVoiceEdit() != null) R.string.voice_edit_ready else R.string.idle)
+        }
+    }
+    private val keyboardHintReset = Runnable {
+        if (::keyboardStatusHint.isInitialized) {
+            keyboardStatusHint.visibility = View.GONE
         }
     }
     private val tick = object : Runnable {
@@ -156,7 +178,11 @@ class SahlVoiceImeService : InputMethodService() {
             setBackgroundColor(SahlUi.surface(ui))
             layoutDirection = ui.resources.configuration.layoutDirection
         }
+        keyboardLanguage = prefs.keyboardLanguage
+        panelMode = ImePanelStateMachine.initialPanel(prefs.defaultStartPanel)
+        returnPanel = if (panelMode == ImePanelMode.KEYBOARD) ImePanelMode.KEYBOARD else ImePanelMode.VOICE
         voiceContainer = LinearLayout(ui).apply { orientation = LinearLayout.VERTICAL }
+        keyboardContainer = buildKeyboardView()
         numpadContainer = buildNumpadView()
         emojiCategory = if (RecentEmojiStore.decode(prefs.recentEmojis).isNotEmpty()) EmojiCategory.RECENT else EmojiCategory.SMILEYS
         emojiContainer = buildEmojiView()
@@ -195,8 +221,18 @@ class SahlVoiceImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val voiceKeyboardBtn = SahlUi.icon(ui, R.drawable.ic_keyboard, R.string.panel_keyboard) {
+            switchPanel(ImePanelMode.KEYBOARD)
+        }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = SahlUi.dp(ui, 36)
+            minimumHeight = SahlUi.dp(ui, 36)
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
+        }
         topBar.addView(strip, LinearLayout.LayoutParams(0, -2, 1f))
-        topBar.addView(settingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 38)).apply { marginStart = SahlUi.dp(ui, 6) })
+        topBar.addView(voiceKeyboardBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 38)).apply { marginStart = SahlUi.dp(ui, 6) })
+        topBar.addView(settingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 38)).apply { marginStart = SahlUi.dp(ui, 2) })
         voiceContainer.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
         updateModes()
         statusIcon = ImageView(ui).apply {
@@ -339,12 +375,14 @@ class SahlVoiceImeService : InputMethodService() {
         voiceContainer.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
         voiceContainer.addView(buildQuickActionsStrip(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4); bottomMargin = SahlUi.dp(ui, 6) })
         panel.addView(voiceContainer, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(keyboardContainer, LinearLayout.LayoutParams(-1, -2))
         panel.addView(numpadContainer, LinearLayout.LayoutParams(-1, -2))
         panel.addView(emojiContainer, LinearLayout.LayoutParams(-1, -2))
         val utilities = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        utilitiesRow = utilities
         val utilGap = SahlUi.dp(ui, 6)
         micReturnBtn = SahlUi.icon(ui, R.drawable.ic_mic, R.string.panel_voice) { switchPanel(ImePanelMode.VOICE) }.apply {
             imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
@@ -501,21 +539,41 @@ class SahlVoiceImeService : InputMethodService() {
         anchor.performHapticFeedback(constant)
     }
 
+    private fun dismissVariantPopup() {
+        variantPopup?.dismiss()
+        variantPopup = null
+    }
+
     private fun switchPanel(target: ImePanelMode) {
         if (recording || busy) return
-        panelMode = ImePanelStateMachine.toggle(panelMode, target)
+        dismissVariantPopup()
+        if (target == ImePanelMode.NUMPAD || target == ImePanelMode.EMOJI) {
+            if (panelMode == ImePanelMode.VOICE || panelMode == ImePanelMode.KEYBOARD) {
+                returnPanel = panelMode
+            }
+        }
+        panelMode = ImePanelStateMachine.toggle(panelMode, target, defaultReturn = returnPanel)
+        if (panelMode == ImePanelMode.VOICE || panelMode == ImePanelMode.KEYBOARD) {
+            returnPanel = panelMode
+        }
         performKeyHaptic()
         if (panelMode == ImePanelMode.EMOJI) {
             renderEmojiGrid()
+        } else if (panelMode == ImePanelMode.KEYBOARD) {
+            renderKeyboardSmartEnter()
         }
         applyPanelMode()
     }
 
     private fun applyPanelMode() {
-        if (!::voiceContainer.isInitialized || !::numpadContainer.isInitialized || !::emojiContainer.isInitialized) return
+        if (!::voiceContainer.isInitialized || !::keyboardContainer.isInitialized || !::numpadContainer.isInitialized || !::emojiContainer.isInitialized) return
         voiceContainer.visibility = if (panelMode == ImePanelMode.VOICE) View.VISIBLE else View.GONE
+        keyboardContainer.visibility = if (panelMode == ImePanelMode.KEYBOARD) View.VISIBLE else View.GONE
         numpadContainer.visibility = if (panelMode == ImePanelMode.NUMPAD) View.VISIBLE else View.GONE
         emojiContainer.visibility = if (panelMode == ImePanelMode.EMOJI) View.VISIBLE else View.GONE
+        if (::utilitiesRow.isInitialized) {
+            utilitiesRow.visibility = if (panelMode == ImePanelMode.KEYBOARD) View.GONE else View.VISIBLE
+        }
         if (::micReturnBtn.isInitialized) {
             micReturnBtn.visibility = if (panelMode == ImePanelMode.VOICE) View.GONE else View.VISIBLE
         }
@@ -578,6 +636,10 @@ class SahlVoiceImeService : InputMethodService() {
             btn.isEnabled = enabled
             btn.alpha = if (enabled) 1f else 0.5f
         }
+        keyboardAiButtons.forEach { btn ->
+            btn.isEnabled = enabled
+            btn.alpha = if (enabled) 1f else 0.5f
+        }
     }
 
     private fun readFieldTextForQuickAction(connection: InputConnection): Pair<String, Boolean>? {
@@ -593,6 +655,15 @@ class SahlVoiceImeService : InputMethodService() {
     }
 
     private fun showTransientStatus(messageRes: Int, showCheck: Boolean = false) {
+        if (::keyboardStatusHint.isInitialized && panelMode == ImePanelMode.KEYBOARD) {
+            keyboardStatusHint.setText(messageRes)
+            keyboardStatusHint.setTextColor(
+                if (showCheck) 0xFFE5BC54.toInt() else SahlUi.mutedInk(ui)
+            )
+            keyboardStatusHint.visibility = View.VISIBLE
+            handler.removeCallbacks(keyboardHintReset)
+            handler.postDelayed(keyboardHintReset, 1400L)
+        }
         if (!::status.isInitialized) return
         render(messageRes)
         if (showCheck && ::statusIcon.isInitialized) {
@@ -685,6 +756,468 @@ class SahlVoiceImeService : InputMethodService() {
                 })
             }
         }
+    }
+
+    private fun kbSurfaceColor() = if (SahlUi.dark(ui)) 0xFF0E2A22.toInt() else SahlUi.subSurface(ui)
+    private fun kbBorderColor() = if (SahlUi.dark(ui)) 0xFF133128.toInt() else SahlUi.border(ui)
+
+    private fun kbKeyDrawable(fillColor: Int = kbSurfaceColor(), strokeColor: Int = kbBorderColor(), radiusDp: Int = 8) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = SahlUi.dpF(ui, radiusDp)
+            setStroke(SahlUi.dp(ui, 1).coerceAtLeast(1), strokeColor)
+        }
+
+    private fun buildKeyboardView(): LinearLayout {
+        val container = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, SahlUi.dp(ui, 2), 0, SahlUi.dp(ui, 2))
+        }
+        val topBar = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val micBtn = SahlUi.icon(ui, R.drawable.ic_mic, R.string.panel_voice) {
+            switchPanel(ImePanelMode.VOICE)
+        }.apply {
+            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            background = kbKeyDrawable(0xFF0B5D4B.toInt(), 0xFF133128.toInt(), 10)
+            minimumWidth = SahlUi.dp(ui, 40)
+            minimumHeight = SahlUi.dp(ui, 36)
+            setPadding(SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8))
+        }
+        topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 40), SahlUi.dp(ui, 36)).apply {
+            marginEnd = SahlUi.dp(ui, 6)
+        })
+        keyboardAiButtons.clear()
+        val kbActions = listOf(AiQuickAction.FIX, AiQuickAction.SHORTEN, AiQuickAction.TRANSLATE)
+        kbActions.forEachIndexed { idx, action ->
+            val chip = Button(ui).apply {
+                text = getStringFromUi(action.labelRes)
+                isAllCaps = false
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(ui))
+                background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                backgroundTintList = null
+                minHeight = SahlUi.dp(ui, 32)
+                minimumHeight = SahlUi.dp(ui, 32)
+                minWidth = 0
+                minimumWidth = 0
+                setPaddingRelative(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
+                setOnClickListener { runAiQuickAction(action) }
+            }
+            keyboardAiButtons.add(chip)
+            topBar.addView(chip, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 32), 1f).apply {
+                if (idx < kbActions.lastIndex) marginEnd = SahlUi.dp(ui, 5)
+            })
+        }
+        val kbSettingsBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.open_setup) { openSetup() }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = SahlUi.dp(ui, 36)
+            minimumHeight = SahlUi.dp(ui, 36)
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
+        }
+        topBar.addView(kbSettingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 36), SahlUi.dp(ui, 36)).apply {
+            marginStart = SahlUi.dp(ui, 4)
+        })
+        container.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 4) })
+
+        keyboardStatusHint = SahlUi.text(ui, "", 11.5f).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, 0, 0, SahlUi.dp(ui, 3))
+        }
+        container.addView(keyboardStatusHint, LinearLayout.LayoutParams(-1, -2))
+
+        keyboardRowsHost = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        container.addView(keyboardRowsHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 5) })
+        renderKeyboardRows()
+
+        val kbBottom = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        val gap = SahlUi.dp(ui, 5)
+        val kbNumpadBtn = Button(ui).apply {
+            text = "123"
+            isAllCaps = false
+            textSize = 12.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(ui))
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            backgroundTintList = null
+            contentDescription = getStringFromUi(R.string.panel_numpad)
+            minHeight = SahlUi.dp(ui, 42)
+            minimumHeight = SahlUi.dp(ui, 42)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { switchPanel(ImePanelMode.NUMPAD) }
+        }
+        val kbEmojiBtn = SahlUi.icon(ui, R.drawable.ic_emoji, R.string.panel_emoji) {
+            switchPanel(ImePanelMode.EMOJI)
+        }.apply {
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            minimumWidth = SahlUi.dp(ui, 40)
+            minimumHeight = SahlUi.dp(ui, 42)
+            setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
+        }
+        keyboardLangBtn = Button(ui).apply {
+            isAllCaps = false
+            textSize = 12.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(0xFFE5BC54.toInt())
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            backgroundTintList = null
+            contentDescription = getStringFromUi(R.string.kb_switch_lang)
+            minHeight = SahlUi.dp(ui, 42)
+            minimumHeight = SahlUi.dp(ui, 42)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                keyboardLanguage = if (keyboardLanguage == KeyboardLanguage.AR) KeyboardLanguage.EN else KeyboardLanguage.AR
+                prefs.keyboardLanguage = keyboardLanguage
+                shiftState = ShiftState.OFF
+                performKeyHaptic()
+                renderKeyboardRows()
+                refreshKeyboardBottomChrome()
+            }
+        }
+        keyboardSpaceBtn = Button(ui).apply {
+            isAllCaps = false
+            textSize = 12.5f
+            setTextColor(SahlUi.mutedInk(ui))
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            backgroundTintList = null
+            contentDescription = getStringFromUi(R.string.space)
+            minHeight = SahlUi.dp(ui, 42)
+            minimumHeight = SahlUi.dp(ui, 42)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            var downX = 0f
+            var accX = 0f
+            var swiped = false
+            val stepPx = SahlUi.dpF(ui, 16).coerceAtLeast(10f)
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        accX = 0f
+                        swiped = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.x - downX
+                        downX = event.x
+                        accX += dx
+                        val (steps, remainder) = KeyboardLayouts.computeCursorDelta(accX, stepPx)
+                        if (steps != 0) {
+                            swiped = true
+                            accX = remainder
+                            moveCursorBy(steps)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!swiped) {
+                            performKeyHaptic()
+                            currentInputConnection?.commitText(" ", 1)
+                            view.performClick()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        keyboardPunctBtn = Button(ui).apply {
+            isAllCaps = false
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(ui))
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            backgroundTintList = null
+            minHeight = SahlUi.dp(ui, 42)
+            minimumHeight = SahlUi.dp(ui, 42)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                performKeyHaptic()
+                currentInputConnection?.commitText(KeyboardLayouts.quickPunctuation(keyboardLanguage), 1)
+            }
+            setOnLongClickListener { view ->
+                val variants = KeyboardLayouts.variantsFor(KeyboardLayouts.quickPunctuation(keyboardLanguage))
+                if (variants.isNotEmpty()) {
+                    showVariantPopup(view, variants)
+                    true
+                } else false
+            }
+        }
+        keyboardEnterBtn = SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) {
+            performKeyHaptic()
+            handleSmartEnter()
+        }.apply {
+            background = kbKeyDrawable(0xFF0B5D4B.toInt(), 0xFF133128.toInt(), 10)
+            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            minimumHeight = SahlUi.dp(ui, 42)
+            setPadding(SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10))
+        }
+        kbBottom.addView(kbNumpadBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 42), SahlUi.dp(ui, 42)).apply { marginEnd = gap })
+        kbBottom.addView(kbEmojiBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 40), SahlUi.dp(ui, 42)).apply { marginEnd = gap })
+        kbBottom.addView(keyboardLangBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 42)).apply { marginEnd = gap })
+        kbBottom.addView(keyboardSpaceBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), 1f).apply { marginEnd = gap })
+        kbBottom.addView(keyboardPunctBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 42)).apply { marginEnd = gap })
+        kbBottom.addView(keyboardEnterBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 42)))
+        container.addView(kbBottom, LinearLayout.LayoutParams(-1, -2))
+        refreshKeyboardBottomChrome()
+        return container
+    }
+
+    private fun refreshKeyboardBottomChrome() {
+        if (!::keyboardLangBtn.isInitialized) return
+        keyboardLangBtn.text = if (keyboardLanguage == KeyboardLanguage.AR) "EN" else "ع"
+        keyboardSpaceBtn.text = getStringFromUi(
+            if (keyboardLanguage == KeyboardLanguage.AR) R.string.kb_space_ar else R.string.kb_space_en
+        )
+        keyboardPunctBtn.text = KeyboardLayouts.quickPunctuation(keyboardLanguage)
+        renderKeyboardSmartEnter()
+    }
+
+    private fun renderKeyboardSmartEnter() {
+        if (!::keyboardEnterBtn.isInitialized) return
+        val action = KeyboardLayouts.resolveEnterAction(currentInputEditorInfo?.imeOptions ?: 0)
+        val (iconRes, descRes) = when (action) {
+            EnterAction.SEND -> R.drawable.ic_send to R.string.kb_action_send
+            EnterAction.SEARCH -> R.drawable.ic_search to R.string.kb_action_search
+            EnterAction.DONE -> R.drawable.ic_check to R.string.kb_action_done
+            EnterAction.NEXT -> R.drawable.ic_send to R.string.kb_action_next
+            EnterAction.GO -> R.drawable.ic_send to R.string.kb_action_go
+            EnterAction.NEWLINE -> R.drawable.ic_newline to R.string.newline
+        }
+        keyboardEnterBtn.setImageResource(iconRes)
+        keyboardEnterBtn.contentDescription = getStringFromUi(descRes)
+    }
+
+    private fun handleSmartEnter() {
+        val ic = currentInputConnection ?: return
+        val imeOptions = currentInputEditorInfo?.imeOptions ?: 0
+        when (KeyboardLayouts.resolveEnterAction(imeOptions)) {
+            EnterAction.SEND, EnterAction.SEARCH, EnterAction.DONE, EnterAction.NEXT, EnterAction.GO -> {
+                val rawAction = imeOptions and EditorInfo.IME_MASK_ACTION
+                val handled = ic.performEditorAction(rawAction)
+                if (!handled) ic.commitText("\n", 1)
+            }
+            EnterAction.NEWLINE -> ic.commitText("\n", 1)
+        }
+    }
+
+    private fun moveCursorBy(steps: Int) {
+        val ic = currentInputConnection ?: return
+        val keyCode = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        val count = kotlin.math.abs(steps).coerceAtMost(8)
+        repeat(count) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+    }
+
+    private fun renderKeyboardRows() {
+        if (!::keyboardRowsHost.isInitialized) return
+        keyboardRowsHost.removeAllViews()
+        keyboardLetterButtons.clear()
+        keyboardShiftBtn = null
+        val rowGap = SahlUi.dp(ui, 5)
+        val keyGap = SahlUi.dp(ui, 3)
+
+        val numRow = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        KeyboardLayouts.NUMBER_ROW.forEachIndexed { idx, digit ->
+            val key = createKeyboardKey(digit, textSizeSp = 15f, heightDp = 36)
+            numRow.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 36), 1f).apply {
+                if (idx < KeyboardLayouts.NUMBER_ROW.lastIndex) marginEnd = keyGap
+            })
+        }
+        keyboardRowsHost.addView(numRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = rowGap })
+
+        val layoutRows = KeyboardLayouts.rows(keyboardLanguage)
+        layoutRows.forEachIndexed { rowIdx, keys ->
+            val row = LinearLayout(ui).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            if (keyboardLanguage == KeyboardLanguage.EN && rowIdx == 1) {
+                row.setPadding(SahlUi.dp(ui, 12), 0, SahlUi.dp(ui, 12), 0)
+            }
+            if (keyboardLanguage == KeyboardLanguage.EN && rowIdx == 2) {
+                val shiftBtn = SahlUi.icon(ui, R.drawable.ic_shift, R.string.kb_shift) {
+                    val now = SystemClock.elapsedRealtime()
+                    shiftState = ShiftStateMachine.onShiftTap(shiftState, lastShiftTapMs, now)
+                    lastShiftTapMs = now
+                    performKeyHaptic()
+                    refreshShiftVisuals()
+                }.apply {
+                    minimumHeight = SahlUi.dp(ui, 42)
+                    setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
+                }
+                keyboardShiftBtn = shiftBtn
+                row.addView(shiftBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), 1.45f).apply {
+                    marginEnd = keyGap
+                })
+            }
+            keys.forEachIndexed { keyIdx, baseKey ->
+                val display = KeyboardLayouts.applyShift(baseKey, keyboardLanguage, shiftState)
+                val key = createKeyboardKey(
+                    baseKey = baseKey,
+                    initialLabel = display,
+                    textSizeSp = if (keyboardLanguage == KeyboardLanguage.AR) 17f else 16.5f,
+                    heightDp = 42
+                )
+                keyboardLetterButtons.add(baseKey to key)
+                row.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), 1f).apply {
+                    if (keyIdx < keys.lastIndex || rowIdx == 2) marginEnd = keyGap
+                })
+            }
+            if (rowIdx == 2) {
+                val delBtn = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
+                    background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+                    imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.ink(ui))
+                    minimumHeight = SahlUi.dp(ui, 42)
+                    setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
+                    setOnTouchListener { view, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat, 400); true }
+                            MotionEvent.ACTION_UP -> { stopDeleting(); view.performClick(); true }
+                            MotionEvent.ACTION_CANCEL -> { stopDeleting(); true }
+                            else -> true
+                        }
+                    }
+                }
+                val delWeight = if (keyboardLanguage == KeyboardLanguage.EN) 1.45f else 1.25f
+                row.addView(delBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), delWeight))
+            }
+            keyboardRowsHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                if (rowIdx < layoutRows.lastIndex) bottomMargin = rowGap
+            })
+        }
+        refreshShiftVisuals()
+    }
+
+    private fun createKeyboardKey(
+        baseKey: String,
+        initialLabel: String = baseKey,
+        textSizeSp: Float = 16f,
+        heightDp: Int = 42
+    ): Button = Button(ui).apply {
+        text = initialLabel
+        isAllCaps = false
+        textSize = textSizeSp
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setTextColor(SahlUi.ink(ui))
+        background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+        backgroundTintList = null
+        minHeight = SahlUi.dp(ui, heightDp)
+        minimumHeight = SahlUi.dp(ui, heightDp)
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(0, 0, 0, 0)
+        setOnClickListener {
+            val out = KeyboardLayouts.applyShift(baseKey, keyboardLanguage, shiftState)
+            performKeyHaptic()
+            currentInputConnection?.commitText(out, 1)
+            val nextShift = ShiftStateMachine.afterCharacterCommitted(shiftState)
+            if (nextShift != shiftState) {
+                shiftState = nextShift
+                refreshShiftVisuals()
+            }
+        }
+        val variants = KeyboardLayouts.variantsFor(baseKey)
+        if (variants.isNotEmpty()) {
+            setOnLongClickListener { view ->
+                performKeyHaptic()
+                showVariantPopup(view, variants)
+                true
+            }
+        }
+    }
+
+    private fun refreshShiftVisuals() {
+        keyboardShiftBtn?.let { btn ->
+            when (shiftState) {
+                ShiftState.CAPS_LOCK -> {
+                    btn.background = kbKeyDrawable(0xFFE5BC54.toInt(), 0xFFE5BC54.toInt(), 8)
+                    btn.imageTintList = android.content.res.ColorStateList.valueOf(0xFF091E18.toInt())
+                }
+                ShiftState.ONCE -> {
+                    btn.background = kbKeyDrawable(0xFF0B5D4B.toInt(), 0xFF133128.toInt(), 8)
+                    btn.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                }
+                ShiftState.OFF -> {
+                    btn.background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+                    btn.imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.ink(ui))
+                }
+            }
+        }
+        keyboardLetterButtons.forEach { (baseKey, btn) ->
+            btn.text = KeyboardLayouts.applyShift(baseKey, keyboardLanguage, shiftState)
+        }
+    }
+
+    private fun showVariantPopup(anchor: View, variants: List<String>) {
+        dismissVariantPopup()
+        val row = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = kbKeyDrawable(0xFF0E2A22.toInt(), 0xFFE5BC54.toInt(), 12)
+            val pad = SahlUi.dp(ui, 4)
+            setPadding(pad, pad, pad, pad)
+        }
+        val popup = PopupWindow(row, -2, -2, true).apply {
+            isOutsideTouchable = true
+            elevation = SahlUi.dpF(ui, 8)
+        }
+        variants.forEachIndexed { idx, variant ->
+            val vBtn = Button(ui).apply {
+                text = variant
+                isAllCaps = false
+                textSize = 18f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(0xFFE5BC54.toInt())
+                background = kbKeyDrawable(0xFF091E18.toInt(), 0xFF133128.toInt(), 8)
+                backgroundTintList = null
+                minWidth = SahlUi.dp(ui, 42)
+                minimumWidth = SahlUi.dp(ui, 42)
+                minHeight = SahlUi.dp(ui, 42)
+                minimumHeight = SahlUi.dp(ui, 42)
+                setPadding(SahlUi.dp(ui, 8), 0, SahlUi.dp(ui, 8), 0)
+                setOnClickListener {
+                    performKeyHaptic()
+                    currentInputConnection?.commitText(variant, 1)
+                    dismissVariantPopup()
+                }
+            }
+            row.addView(vBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 42), SahlUi.dp(ui, 42)).apply {
+                if (idx < variants.lastIndex) marginEnd = SahlUi.dp(ui, 4)
+            })
+        }
+        row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val xOff = (anchor.width - row.measuredWidth) / 2
+        val yOff = -(anchor.height + row.measuredHeight + SahlUi.dp(ui, 8))
+        popup.showAsDropDown(anchor, xOff, yOff)
+        variantPopup = popup
     }
 
     private fun buildNumpadView(): LinearLayout {
@@ -1421,7 +1954,8 @@ class SahlVoiceImeService : InputMethodService() {
         holdStartedRecording = false
         dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.CANCELLED)
         liveActive = false; closeLiveSession(); editSourceText = null
-        handler.removeCallbacks(tick); handler.removeCallbacks(holdStartRunnable); handler.removeCallbacks(insertedFeedbackReset); stopDeleting()
+        dismissVariantPopup()
+        handler.removeCallbacks(tick); handler.removeCallbacks(holdStartRunnable); handler.removeCallbacks(insertedFeedbackReset); handler.removeCallbacks(keyboardHintReset); stopDeleting()
         if (::stageHalo.isInitialized) stageHalo.setState(ImeDictationState.IDLE)
         if (::statusIcon.isInitialized) statusIcon.visibility = View.GONE
         if (::livePreview.isInitialized) { livePreview.text = ""; livePreview.visibility = View.GONE }
@@ -1440,7 +1974,7 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode; panelMode = ImePanelMode.VOICE
+        super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode; keyboardLanguage = prefs.keyboardLanguage; shiftState = ShiftState.OFF; panelMode = ImePanelStateMachine.initialPanel(prefs.defaultStartPanel); returnPanel = if (panelMode == ImePanelMode.KEYBOARD) ImePanelMode.KEYBOARD else ImePanelMode.VOICE
         val type = attribute?.inputType ?: 0
         val variation = type and InputType.TYPE_MASK_VARIATION
         blocked = (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)) ||
