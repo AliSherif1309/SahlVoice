@@ -181,4 +181,19 @@
     <string name="live_engine_desc">يُستخدم تلقائيًا للإملاء بالبث المباشر والتعديل الصوتي للنص المحدد باستخدام مفتاح Gemini الخاص بك.</string>
     <string name="gemini_llm_model">نموذج Gemini اللغوي</string>
     <string name="gemini_llm_model_desc">يُستخدم لتحسين النص في وضعي الرسمي والترجمة، ولمطابقة البصمة الصوتية في وضع «صوتي فقط»، وكبديل مجمّع عند إيقاف البث المباشر أو تعذّره.</string>
+    <string name="action_shorten">اختصر</string>
+    <string name="action_bullets">نقاط</string>
+    <string name="action_translate">ترجم</string>
+    <string name="action_fix">صحّح</string>
+    <string name="quick_action_empty">اكتب أو حدّد نصًا أولًا</string>
+    <string name="panel_numpad">الأرقام والرموز</string>
+    <string name="panel_emoji">الرموز التعبيرية</string>
+    <string name="panel_voice">الإملاء الصوتي</string>
+    <string name="emoji_cat_recent">الأخيرة</string>
+    <string name="emoji_cat_smileys">وجوه</string>
+    <string name="emoji_cat_gestures">إيماءات</string>
+    <string name="emoji_cat_hearts">قلوب</string>
+    <string name="emoji_cat_work">عمل</string>
+    <string name="emoji_cat_symbols">رموز</string>
+    <string name="emoji_recent_empty">لا توجد رموز تعبيرية حديثة بعد</string>
 </resources>

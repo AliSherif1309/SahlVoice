@@ -181,4 +181,19 @@
     <string name="live_engine_desc">Used automatically for real-time streaming dictation and voice editing on selected text with your Gemini API key.</string>
     <string name="gemini_llm_model">Gemini LLM model</string>
     <string name="gemini_llm_model_desc">Used for Formal and Translate polishing, My Voice Only voiceprint matching, and batch fallback when live streaming is off or unavailable.</string>
+    <string name="action_shorten">Shorten</string>
+    <string name="action_bullets">Bullets</string>
+    <string name="action_translate">Translate</string>
+    <string name="action_fix">Fix</string>
+    <string name="quick_action_empty">Type or select text first</string>
+    <string name="panel_numpad">Numbers and symbols</string>
+    <string name="panel_emoji">Emoji</string>
+    <string name="panel_voice">Voice dictation</string>
+    <string name="emoji_cat_recent">Recent</string>
+    <string name="emoji_cat_smileys">Smileys</string>
+    <string name="emoji_cat_gestures">Hands</string>
+    <string name="emoji_cat_hearts">Hearts</string>
+    <string name="emoji_cat_work">Work</string>
+    <string name="emoji_cat_symbols">Symbols</string>
+    <string name="emoji_recent_empty">No recent emojis yet</string>
 </resources>
