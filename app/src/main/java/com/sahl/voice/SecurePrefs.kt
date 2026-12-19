@@ -100,6 +100,9 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var autoInsertAfterPolish: Boolean
         get() = prefs.getBoolean("auto_insert_after_polish", true)
         set(value) { prefs.edit().putBoolean("auto_insert_after_polish", value).apply() }
+    var recentEmojis: String
+        get() = prefs.getString("recent_emojis", "") ?: ""
+        set(value) { prefs.edit().putString("recent_emojis", value).apply() }
     var smartTranscription: Boolean
         get() = prefs.getBoolean("smart_transcription", true)
         set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }

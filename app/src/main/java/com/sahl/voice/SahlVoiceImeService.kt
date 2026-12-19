@@ -16,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -59,7 +60,18 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var timer: TextView
     private lateinit var level: EqualizerView
     private val modes = mutableListOf<Button>()
+    private val quickActionButtons = mutableListOf<Button>()
     private var mode = DictationMode.CHAT
+    private var panelMode = ImePanelMode.VOICE
+    private var emojiCategory = EmojiCategory.SMILEYS
+    private lateinit var voiceContainer: LinearLayout
+    private lateinit var numpadContainer: LinearLayout
+    private lateinit var emojiContainer: LinearLayout
+    private lateinit var emojiGridHost: LinearLayout
+    private val emojiTabButtons = linkedMapOf<EmojiCategory, Button>()
+    private lateinit var numpadToggleBtn: Button
+    private lateinit var emojiToggleBtn: ImageButton
+    private lateinit var micReturnBtn: ImageButton
     private var inputRoot: View? = null
     private var recording = false
         set(value) {
@@ -144,6 +156,10 @@ class SahlVoiceImeService : InputMethodService() {
             setBackgroundColor(SahlUi.surface(ui))
             layoutDirection = ui.resources.configuration.layoutDirection
         }
+        voiceContainer = LinearLayout(ui).apply { orientation = LinearLayout.VERTICAL }
+        numpadContainer = buildNumpadView()
+        emojiCategory = if (RecentEmojiStore.decode(prefs.recentEmojis).isNotEmpty()) EmojiCategory.RECENT else EmojiCategory.SMILEYS
+        emojiContainer = buildEmojiView()
         inputRoot?.keepScreenOn = false
         inputRoot = panel
         panel.keepScreenOn = recording
@@ -181,7 +197,7 @@ class SahlVoiceImeService : InputMethodService() {
         }
         topBar.addView(strip, LinearLayout.LayoutParams(0, -2, 1f))
         topBar.addView(settingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 38)).apply { marginStart = SahlUi.dp(ui, 6) })
-        panel.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
+        voiceContainer.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 8) })
         updateModes()
         statusIcon = ImageView(ui).apply {
             setImageResource(R.drawable.ic_check)
@@ -231,7 +247,7 @@ class SahlVoiceImeService : InputMethodService() {
             }
         }
         statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)))
-        panel.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+        voiceContainer.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
         livePreview = SahlUi.text(ui, "", 15f).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -239,11 +255,11 @@ class SahlVoiceImeService : InputMethodService() {
             ellipsize = android.text.TextUtils.TruncateAt.START
             visibility = View.GONE
         }
-        panel.addView(livePreview)
+        voiceContainer.addView(livePreview)
         level = EqualizerView(ui).apply {
             contentDescription = getStringFromUi(R.string.amplitude)
         }
-        panel.addView(level, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 32)).apply { bottomMargin = SahlUi.dp(ui, 4) })
+        voiceContainer.addView(level, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 32)).apply { bottomMargin = SahlUi.dp(ui, 4) })
         val center = LinearLayout(ui).apply { gravity = Gravity.CENTER_VERTICAL }
         val globeBtn = SahlUi.icon(ui, R.drawable.ic_globe, R.string.switch_keyboard) {
             val manager = getSystemService(InputMethodManager::class.java)
@@ -313,21 +329,59 @@ class SahlVoiceImeService : InputMethodService() {
         center.addView(globeBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 46)))
         center.addView(micWrap, LinearLayout.LayoutParams(0, -2, 1f))
         center.addView(backspaceBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 46)))
-        panel.addView(center, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 2); bottomMargin = SahlUi.dp(ui, 2) })
+        voiceContainer.addView(center, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 2); bottomMargin = SahlUi.dp(ui, 2) })
         timer = SahlUi.text(ui, "", 13f).apply {
             gravity = Gravity.CENTER
             setTextColor(SahlUi.mutedInk(ui))
         }
-        panel.addView(timer)
+        voiceContainer.addView(timer)
         retry = SahlUi.primaryButton(ui, getStringFromUi(R.string.retry)) { sendCached() }
-        panel.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
-        val utilities = LinearLayout(ui).apply { orientation = LinearLayout.HORIZONTAL }
-        val utilGap = SahlUi.dp(ui, 8)
+        voiceContainer.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+        voiceContainer.addView(buildQuickActionsStrip(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4); bottomMargin = SahlUi.dp(ui, 6) })
+        panel.addView(voiceContainer, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(numpadContainer, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(emojiContainer, LinearLayout.LayoutParams(-1, -2))
+        val utilities = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val utilGap = SahlUi.dp(ui, 6)
+        micReturnBtn = SahlUi.icon(ui, R.drawable.ic_mic, R.string.panel_voice) { switchPanel(ImePanelMode.VOICE) }.apply {
+            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            background = SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 12))
+            minimumWidth = SahlUi.dp(ui, 46)
+            minimumHeight = SahlUi.dp(ui, 44)
+        }
+        numpadToggleBtn = Button(ui).apply {
+            text = "123"
+            isAllCaps = false
+            textSize = 13.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            contentDescription = getStringFromUi(R.string.panel_numpad)
+            backgroundTintList = null
+            minHeight = SahlUi.dp(ui, 44)
+            minimumHeight = SahlUi.dp(ui, 44)
+            minWidth = SahlUi.dp(ui, 48)
+            minimumWidth = SahlUi.dp(ui, 48)
+            setPadding(SahlUi.dp(ui, 8), 0, SahlUi.dp(ui, 8), 0)
+            setOnClickListener { switchPanel(ImePanelMode.NUMPAD) }
+        }
+        emojiToggleBtn = SahlUi.icon(ui, R.drawable.ic_emoji, R.string.panel_emoji) {
+            switchPanel(ImePanelMode.EMOJI)
+        }.apply {
+            minimumWidth = SahlUi.dp(ui, 46)
+            minimumHeight = SahlUi.dp(ui, 44)
+            setPadding(SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10))
+        }
+        utilities.addView(micReturnBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(numpadToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 50), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(emojiToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 46), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
         utilities.addView(SahlUi.icon(ui, R.drawable.ic_space, R.string.space) { currentInputConnection?.commitText(" ", 1) },
-            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 2.6f).apply { marginEnd = utilGap })
+            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 2.2f).apply { marginEnd = utilGap })
         utilities.addView(SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) { currentInputConnection?.commitText("\n", 1) },
             LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f))
         panel.addView(utilities, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4) })
+        applyPanelMode()
         // Only bottom/side system insets belong to an IME window, never the status bar.
         panel.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
@@ -435,8 +489,392 @@ class SahlVoiceImeService : InputMethodService() {
         level.setActive(recording)
         if (!recording) timer.text = ""
         updateModes()
+        refreshQuickActions()
         refreshMyVoicePill()
         refreshModelPill()
+        applyPanelMode()
+    }
+
+    private fun performKeyHaptic() {
+        val anchor = inputRoot ?: return
+        val constant = if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.VIRTUAL_KEY
+        anchor.performHapticFeedback(constant)
+    }
+
+    private fun switchPanel(target: ImePanelMode) {
+        if (recording || busy) return
+        panelMode = ImePanelStateMachine.toggle(panelMode, target)
+        performKeyHaptic()
+        if (panelMode == ImePanelMode.EMOJI) {
+            renderEmojiGrid()
+        }
+        applyPanelMode()
+    }
+
+    private fun applyPanelMode() {
+        if (!::voiceContainer.isInitialized || !::numpadContainer.isInitialized || !::emojiContainer.isInitialized) return
+        voiceContainer.visibility = if (panelMode == ImePanelMode.VOICE) View.VISIBLE else View.GONE
+        numpadContainer.visibility = if (panelMode == ImePanelMode.NUMPAD) View.VISIBLE else View.GONE
+        emojiContainer.visibility = if (panelMode == ImePanelMode.EMOJI) View.VISIBLE else View.GONE
+        if (::micReturnBtn.isInitialized) {
+            micReturnBtn.visibility = if (panelMode == ImePanelMode.VOICE) View.GONE else View.VISIBLE
+        }
+        if (::numpadToggleBtn.isInitialized) {
+            val active = panelMode == ImePanelMode.NUMPAD
+            numpadToggleBtn.isSelected = active
+            numpadToggleBtn.setTextColor(if (active) android.graphics.Color.WHITE else SahlUi.ink(ui))
+            numpadToggleBtn.background = if (active) {
+                SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 12))
+            } else {
+                SahlUi.subShape(ui, 12)
+            }
+        }
+        if (::emojiToggleBtn.isInitialized) {
+            val active = panelMode == ImePanelMode.EMOJI
+            emojiToggleBtn.isSelected = active
+            emojiToggleBtn.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (active) android.graphics.Color.WHITE else SahlUi.ink(ui)
+            )
+            emojiToggleBtn.background = if (active) {
+                SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 12))
+            } else {
+                SahlUi.subShape(ui, 12)
+            }
+        }
+    }
+
+    private fun buildQuickActionsStrip(): View {
+        val row = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickActionButtons.clear()
+        val gap = SahlUi.dp(ui, 6)
+        AiQuickAction.entries.forEachIndexed { index, action ->
+            val chip = Button(ui).apply {
+                text = getStringFromUi(action.labelRes)
+                isAllCaps = false
+                textSize = 12.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(ui))
+                background = SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                backgroundTintList = null
+                minHeight = SahlUi.dp(ui, 34)
+                minimumHeight = SahlUi.dp(ui, 34)
+                setPaddingRelative(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
+                setOnClickListener { runAiQuickAction(action) }
+            }
+            quickActionButtons.add(chip)
+            row.addView(chip, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 34), 1f).apply {
+                if (index < AiQuickAction.entries.lastIndex) marginEnd = gap
+            })
+        }
+        return row
+    }
+
+    private fun refreshQuickActions() {
+        val enabled = !recording && !busy && !blocked
+        quickActionButtons.forEach { btn ->
+            btn.isEnabled = enabled
+            btn.alpha = if (enabled) 1f else 0.5f
+        }
+    }
+
+    private fun readFieldTextForQuickAction(connection: InputConnection): Pair<String, Boolean>? {
+        val selected = connection.getSelectedText(0)?.toString()
+        if (!selected.isNullOrBlank()) return selected to true
+        val extracted = runCatching { connection.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() }.getOrNull()
+        if (!extracted.isNullOrBlank()) return extracted to false
+        val before = connection.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
+        val after = connection.getTextAfterCursor(4000, 0)?.toString().orEmpty()
+        val combined = before + after
+        if (combined.isNotBlank()) return combined to false
+        return null
+    }
+
+    private fun showTransientStatus(messageRes: Int, showCheck: Boolean = false) {
+        if (!::status.isInitialized) return
+        render(messageRes)
+        if (showCheck && ::statusIcon.isInitialized) {
+            statusIcon.visibility = View.VISIBLE
+            statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD
+            )
+            status.setTextColor(if (SahlUi.dark(ui)) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD)
+            status.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        handler.removeCallbacks(insertedFeedbackReset)
+        handler.postDelayed(insertedFeedbackReset, 1400L)
+    }
+
+    private fun runAiQuickAction(action: AiQuickAction) {
+        if (recording || busy || blocked) return
+        val connection = currentInputConnection ?: run { render(R.string.commit_error); return }
+        val (sourceText, replaceSelection) = readFieldTextForQuickAction(connection) ?: run {
+            performKeyHaptic()
+            showTransientStatus(R.string.quick_action_empty)
+            return
+        }
+        if (prefs.providerMode == ProviderMode.GROQ_ONLY) {
+            render(R.string.missing_key)
+            return
+        }
+        val geminiKey = runCatching { prefs.apiKey() }.getOrDefault("")
+        if (geminiKey.isBlank()) {
+            render(R.string.missing_key)
+            openSetup()
+            return
+        }
+        val token = ++generation
+        val geminiModel = prefs.model
+        val glossary = prefs.glossary
+        performKeyHaptic()
+        busy = true
+        dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
+        render(if (action == AiQuickAction.TRANSLATE) R.string.translating else R.string.polishing)
+
+        job = executor.submit {
+            val outcome = runCatching {
+                val transformed = geminiClient.streamQuickActionTransform(
+                    key = geminiKey,
+                    model = geminiModel,
+                    action = action,
+                    text = sourceText,
+                    glossary = glossary,
+                    usage = usage
+                ) {}
+                val cleaned = ArabicPostProcessor.process(transformed)
+                cleaned.ifBlank { throw VoiceError.EmptyTranscript }
+            }
+            handler.post {
+                if (!canInsert(token, connection)) return@post
+                busy = false
+                dictationState = ImeDictationStateMachine.next(
+                    dictationState,
+                    if (outcome.isSuccess) ImeDictationEvent.INSERTED else ImeDictationEvent.FAILED
+                )
+                outcome.fold({ result ->
+                    val replaced = runCatching {
+                        connection.beginBatchEdit()
+                        try {
+                            if (replaceSelection) {
+                                connection.commitText(result, 1)
+                            } else {
+                                val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)?.text
+                                if (extracted != null) {
+                                    connection.setSelection(0, extracted.length)
+                                } else {
+                                    val beforeLen = connection.getTextBeforeCursor(4000, 0)?.length ?: 0
+                                    val afterLen = connection.getTextAfterCursor(4000, 0)?.length ?: 0
+                                    connection.deleteSurroundingText(beforeLen, afterLen)
+                                }
+                                connection.commitText(result, 1)
+                            }
+                        } finally {
+                            connection.endBatchEdit()
+                        }
+                    }.getOrDefault(false)
+                    if (replaced) {
+                        performReadyHaptic()
+                        showTransientStatus(R.string.status_inserted, showCheck = true)
+                    } else {
+                        render(R.string.commit_error)
+                    }
+                }, { error ->
+                    render(SahlUi.error(error))
+                })
+            }
+        }
+    }
+
+    private fun buildNumpadView(): LinearLayout {
+        val container = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, SahlUi.dp(ui, 2), 0, SahlUi.dp(ui, 6))
+        }
+        val rows = listOf(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+            listOf("+", "-", "/", ":", ".", ",", "،"),
+            listOf("?", "؟", "@", "#", "%", "(", ")"),
+            listOf("=", "*", "&", "!", "\"", "'")
+        )
+        val gap = SahlUi.dp(ui, 5)
+        rows.forEachIndexed { rowIndex, keys ->
+            val row = LinearLayout(ui).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            keys.forEachIndexed { keyIndex, symbol ->
+                val btn = Button(ui).apply {
+                    text = symbol
+                    isAllCaps = false
+                    textSize = if (rowIndex == 0) 17f else 16f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(SahlUi.ink(ui))
+                    background = SahlUi.subShape(ui, 10)
+                    backgroundTintList = null
+                    minHeight = SahlUi.dp(ui, 44)
+                    minimumHeight = SahlUi.dp(ui, 44)
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        performKeyHaptic()
+                        currentInputConnection?.commitText(symbol, 1)
+                    }
+                }
+                row.addView(btn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f).apply {
+                    if (keyIndex < keys.lastIndex || rowIndex == rows.lastIndex) marginEnd = gap
+                })
+            }
+            if (rowIndex == rows.lastIndex) {
+                val delBtn = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
+                    minimumHeight = SahlUi.dp(ui, 44)
+                    setOnTouchListener { view, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat, 400); true }
+                            MotionEvent.ACTION_UP -> { stopDeleting(); view.performClick(); true }
+                            MotionEvent.ACTION_CANCEL -> { stopDeleting(); true }
+                            else -> true
+                        }
+                    }
+                }
+                row.addView(delBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1.35f))
+            }
+            container.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                if (rowIndex < rows.lastIndex) bottomMargin = gap
+            })
+        }
+        return container
+    }
+
+    private fun buildEmojiView(): LinearLayout {
+        val container = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, SahlUi.dp(ui, 2), 0, SahlUi.dp(ui, 4))
+        }
+        val tabBar = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tabsScroll = HorizontalScrollView(ui).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val tabsRow = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        emojiTabButtons.clear()
+        val gap = SahlUi.dp(ui, 4)
+        EmojiCategory.entries.forEachIndexed { idx, cat ->
+            val tab = Button(ui).apply {
+                text = getStringFromUi(cat.labelRes)
+                isAllCaps = false
+                textSize = 12f
+                backgroundTintList = null
+                minHeight = SahlUi.dp(ui, 32)
+                minimumHeight = SahlUi.dp(ui, 32)
+                minWidth = 0
+                minimumWidth = 0
+                setPaddingRelative(SahlUi.dp(ui, 10), 0, SahlUi.dp(ui, 10), 0)
+                setOnClickListener {
+                    emojiCategory = cat
+                    performKeyHaptic()
+                    refreshEmojiTabs()
+                    renderEmojiGrid()
+                }
+            }
+            emojiTabButtons[cat] = tab
+            tabsRow.addView(tab, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 32)).apply {
+                if (idx < EmojiCategory.entries.lastIndex) marginEnd = gap
+            })
+        }
+        tabsScroll.addView(tabsRow)
+        val emojiBackspace = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
+            minimumWidth = SahlUi.dp(ui, 38)
+            minimumHeight = SahlUi.dp(ui, 34)
+            setPadding(SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8))
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat, 400); true }
+                    MotionEvent.ACTION_UP -> { stopDeleting(); view.performClick(); true }
+                    MotionEvent.ACTION_CANCEL -> { stopDeleting(); true }
+                    else -> true
+                }
+            }
+        }
+        tabBar.addView(tabsScroll, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(ui, 6) })
+        tabBar.addView(emojiBackspace, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 34)))
+        container.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+
+        val scroll = ScrollView(ui).apply {
+            isVerticalScrollBarEnabled = true
+        }
+        emojiGridHost = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(emojiGridHost)
+        container.addView(scroll, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 168)))
+        refreshEmojiTabs()
+        renderEmojiGrid()
+        return container
+    }
+
+    private fun refreshEmojiTabs() {
+        emojiTabButtons.forEach { (cat, btn) ->
+            val selected = cat == emojiCategory
+            btn.isSelected = selected
+            btn.setTextColor(if (selected) android.graphics.Color.WHITE else SahlUi.mutedInk(ui))
+            btn.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            btn.background = if (selected) SahlUi.pillShape(SahlUi.EMERALD) else SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
+        }
+    }
+
+    private fun renderEmojiGrid() {
+        if (!::emojiGridHost.isInitialized) return
+        emojiGridHost.removeAllViews()
+        val recent = RecentEmojiStore.decode(prefs.recentEmojis)
+        val items = EmojiCatalog.items(emojiCategory, recent)
+        if (items.isEmpty()) {
+            val empty = SahlUi.text(ui, getStringFromUi(R.string.emoji_recent_empty), 13f).apply {
+                gravity = Gravity.CENTER
+                setTextColor(SahlUi.mutedInk(ui))
+                setPadding(0, SahlUi.dp(ui, 48), 0, 0)
+            }
+            emojiGridHost.addView(empty, LinearLayout.LayoutParams(-1, -2))
+            return
+        }
+        val columns = 7
+        val cellHeight = SahlUi.dp(ui, 42)
+        items.chunked(columns).forEach { chunk ->
+            val row = LinearLayout(ui).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            chunk.forEach { emoji ->
+                val cell = TextView(ui).apply {
+                    text = emoji
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                    background = null
+                    setOnClickListener { insertEmoji(emoji) }
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, cellHeight, 1f))
+            }
+            repeat(columns - chunk.size) {
+                row.addView(View(ui), LinearLayout.LayoutParams(0, cellHeight, 1f))
+            }
+            emojiGridHost.addView(row, LinearLayout.LayoutParams(-1, cellHeight))
+        }
+    }
+
+    private fun insertEmoji(emoji: String) {
+        performKeyHaptic()
+        currentInputConnection?.commitText(emoji, 1)
+        val updated = RecentEmojiStore.record(RecentEmojiStore.decode(prefs.recentEmojis), emoji)
+        prefs.recentEmojis = RecentEmojiStore.encode(updated)
     }
     private fun openSetup() { resetSession(); startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun shouldUseLiveStreaming(): Boolean =
@@ -1002,7 +1440,7 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode
+        super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode; panelMode = ImePanelMode.VOICE
         val type = attribute?.inputType ?: 0
         val variation = type and InputType.TYPE_MASK_VARIATION
         blocked = (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)) ||

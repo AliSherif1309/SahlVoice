@@ -41,7 +41,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         referenceAudio: ByteArray? = null,
         referenceMimeType: String = "audio/mp4",
         foregroundOnly: Boolean = false,
-        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO,
+        customSystemInstruction: String? = null
     ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
@@ -86,6 +87,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
         val systemText = when {
+            !customSystemInstruction.isNullOrBlank() -> customSystemInstruction
             isVoiceEdit -> voiceEditInstruction(
                 glossary = glossary,
                 foregroundOnly = foregroundOnly || hasVoiceProfile,
@@ -279,6 +281,24 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         return stripTranscriptTags(raw).trim()
     }
 
+    internal fun streamQuickActionTransform(
+        key: String, model: String, action: AiQuickAction, text: String, glossary: String,
+        usage: GeminiUsageTracker, onChunk: (String) -> Unit
+    ): String {
+        val systemPrompt = AiQuickActionPromptBuilder.buildSystemInstruction(action, text, glossary)
+            ?: return ""
+        val raw = execute(
+            key, model, DictationMode.CHAT, audio = null, glossary = glossary, usage = usage,
+            onChunk = { chunk ->
+                val cleaned = stripTranscriptTags(chunk)
+                if (cleaned.isNotEmpty()) onChunk(cleaned)
+            },
+            sourceText = text.trim(), removeFillers = false,
+            customSystemInstruction = systemPrompt
+        )
+        return stripTranscriptTags(raw).trim()
+    }
+
     internal fun streamVoiceEdit(
         key: String, model: String, mode: DictationMode, audio: ByteArray, sourceText: String,
         glossary: String, usage: GeminiUsageTracker, mimeType: String,
@@ -296,7 +316,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         usage: GeminiUsageTracker?, onChunk: ((String) -> Unit)?, diagnoseHttp: Boolean = false,
         mimeType: String = "audio/mp4", sourceText: String? = null, removeFillers: Boolean = true,
         referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
-        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO,
+        customSystemInstruction: String? = null
     ): String {
         val hasPayload = audio != null || sourceText != null
         var thinking = hasPayload && model !in modelsWithoutThinking
@@ -306,7 +327,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 key, model, mode, audio, glossary, onChunk != null, thinking, temperature,
                 mimeType = mimeType, sourceText = sourceText, removeFillers = removeFillers,
                 referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
-                dictationLanguage = dictationLanguage
+                dictationLanguage = dictationLanguage,
+                customSystemInstruction = customSystemInstruction
             )
             var connection: HttpURLConnection? = null
             var counted: GeminiUsageTracker.RequestDay? = null
