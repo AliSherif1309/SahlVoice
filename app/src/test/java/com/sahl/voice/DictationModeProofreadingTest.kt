@@ -1,5 +1,7 @@
 package com.sahl.voice
 
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,5 +39,41 @@ class DictationModeProofreadingTest {
             assertTrue(prompt.contains("Alif Maqsura (ى) vs Yaa (ي)"))
             assertTrue(prompt.contains("Omit vocal hesitation fillers"))
         }
+    }
+
+    @Test
+    fun allModesIncludeAntiReplyGuard() {
+        DictationMode.entries.forEach { mode ->
+            listOf(mode.instruction(), mode.textTransformInstruction()).forEach { prompt ->
+                assertTrue(prompt.contains("NOT a chatbot"))
+                assertTrue(prompt.contains("السلام عليكم ورحمة الله وبركاته"))
+                assertTrue(prompt.contains("وعليكم السلام"))
+                assertTrue(prompt.contains("<transcript>"))
+            }
+        }
+    }
+
+    @Test
+    fun textTransformRequestWrapsTranscriptInXmlTags() {
+        val request = GeminiVoiceClient().request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = null,
+            sourceText = "السلام عليكم ورحمة الله وبركاته"
+        )
+        val userText = JSONObject(request.body)
+            .getJSONArray("contents").getJSONObject(0)
+            .getJSONArray("parts").getJSONObject(0)
+            .getString("text")
+        assertEquals("<transcript>\nالسلام عليكم ورحمة الله وبركاته\n</transcript>", userText)
+    }
+
+    @Test
+    fun stripTranscriptTagsRemovesWrapperTagsCaseInsensitively() {
+        assertEquals(
+            "السلام عليكم ورحمة الله وبركاته.",
+            GeminiVoiceClient.stripTranscriptTags("<transcript>\nالسلام عليكم ورحمة الله وبركاته.\n</TRANSCRIPT>").trim()
+        )
     }
 }
