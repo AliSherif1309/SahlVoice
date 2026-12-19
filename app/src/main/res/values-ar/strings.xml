@@ -209,4 +209,18 @@
     <string name="kb_action_done">تم</string>
     <string name="kb_action_next">التالي</string>
     <string name="kb_action_go">انتقال</string>
+    <string name="auto_correct_space">تصحيح تلقائي عند المسافة</string>
+    <string name="auto_correct_space_desc">تصحيح الأخطاء الواضحة عند الضغط على المسافة (الحذف يعيد الكلمة الأصلية)</string>
+    <string name="clear_learned_words">مسح الكلمات المتعلمة</string>
+    <string name="clear_learned_words_confirm">هل تريد حذف جميع الكلمات والتوقعات المتعلمة محليًا؟</string>
+    <string name="confirm_clear">مسح الآن</string>
+    <string name="learned_words_cleared">تم مسح الكلمات المتعلمة</string>
+    <string name="panel_clipboard">الحافظة</string>
+    <string name="clipboard_empty">لا توجد نصوص منسوخة بعد</string>
+    <string name="clipboard_clear_unpinned">مسح غير المثبت</string>
+    <string name="clipboard_pin">تثبيت النص</string>
+    <string name="clipboard_unpin">إلغاء التثبيت</string>
+    <string name="clipboard_delete">حذف النص</string>
+    <string name="clipboard_pinned_badge">مثبّت</string>
+    <string name="kb_toggle_ai">أدوات الذكاء</string>
 </resources>

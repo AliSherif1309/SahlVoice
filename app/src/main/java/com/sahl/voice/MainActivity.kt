@@ -292,6 +292,45 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 4) }
             )
             box.addView(SahlUi.divider(this))
+            val (autoCorrectRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.auto_correct_space),
+                getString(R.string.auto_correct_space_desc),
+                prefs.autoCorrectOnSpace
+            ) {
+                prefs.autoCorrectOnSpace = it
+            }
+            box.addView(autoCorrectRow)
+            box.addView(SahlUi.divider(this))
+            val clearLexiconConfirm = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                visibility = View.GONE
+            }
+            val clearLexiconStatus = SahlUi.text(this, getString(R.string.clear_learned_words_confirm), 12.5f).apply {
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+                visibility = View.GONE
+            }
+            val clearLexiconBtn = SahlUi.button(this, getString(R.string.clear_learned_words)) {
+                clearLexiconStatus.text = getString(R.string.clear_learned_words_confirm)
+                clearLexiconStatus.visibility = View.VISIBLE
+                clearLexiconConfirm.visibility = View.VISIBLE
+            }
+            val confirmYesBtn = SahlUi.primaryButton(this, getString(R.string.confirm_clear)) {
+                PersonalLexiconDb(this@MainActivity).use { it.clearAll() }
+                clearLexiconConfirm.visibility = View.GONE
+                clearLexiconStatus.text = getString(R.string.learned_words_cleared)
+                clearLexiconStatus.visibility = View.VISIBLE
+            }
+            val confirmCancelBtn = SahlUi.button(this, getString(R.string.cancel)) {
+                clearLexiconConfirm.visibility = View.GONE
+                clearLexiconStatus.visibility = View.GONE
+            }
+            clearLexiconConfirm.addView(confirmYesBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 6) })
+            clearLexiconConfirm.addView(confirmCancelBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(clearLexiconBtn, LinearLayout.LayoutParams(-1, -2))
+            box.addView(clearLexiconStatus, LinearLayout.LayoutParams(-1, -2))
+            box.addView(clearLexiconConfirm, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 4) })
+            box.addView(SahlUi.divider(this))
             val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
                 prefs.smartTranscription = it
             }

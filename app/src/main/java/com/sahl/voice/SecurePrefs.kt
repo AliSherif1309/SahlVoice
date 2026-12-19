@@ -113,6 +113,12 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
             DefaultStartPanel.valueOf(prefs.getString("default_start_panel", DefaultStartPanel.VOICE.name)!!)
         }.getOrDefault(DefaultStartPanel.VOICE)
         set(value) { prefs.edit().putString("default_start_panel", value.name).apply() }
+    var autoCorrectOnSpace: Boolean
+        get() = prefs.getBoolean("auto_correct_on_space", true)
+        set(value) { prefs.edit().putBoolean("auto_correct_on_space", value).apply() }
+    var clipboardHistory: String
+        get() = prefs.getString("clipboard_history", "") ?: ""
+        set(value) { prefs.edit().putString("clipboard_history", value).apply() }
     var smartTranscription: Boolean
         get() = prefs.getBoolean("smart_transcription", true)
         set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }
