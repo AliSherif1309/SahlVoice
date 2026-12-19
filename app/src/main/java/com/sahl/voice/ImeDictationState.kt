@@ -16,7 +16,14 @@ internal enum class ImeDictationEvent {
     FAILED
 }
 
+internal enum class StageGesture {
+    QUICK_TAP,
+    HOLD_RELEASE
+}
+
 internal object ImeDictationStateMachine {
+    const val HOLD_TO_TALK_THRESHOLD_MS = 350L
+
     fun next(current: ImeDictationState, event: ImeDictationEvent): ImeDictationState = when (event) {
         ImeDictationEvent.START_LISTENING -> ImeDictationState.LISTENING
         ImeDictationEvent.START_PROCESSING -> ImeDictationState.PROCESSING
@@ -31,4 +38,10 @@ internal object ImeDictationStateMachine {
         ImeDictationEvent.CANCELLED,
         ImeDictationEvent.FAILED -> ImeDictationState.IDLE
     }
+
+    fun shouldAutoInsert(autoInsertAfterPolish: Boolean, state: ImeDictationState): Boolean =
+        autoInsertAfterPolish && state == ImeDictationState.READY
+
+    fun classifyStageGesture(pressDurationMs: Long): StageGesture =
+        if (pressDurationMs >= HOLD_TO_TALK_THRESHOLD_MS) StageGesture.HOLD_RELEASE else StageGesture.QUICK_TAP
 }

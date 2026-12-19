@@ -274,6 +274,11 @@ class MainActivity : Activity() {
             }
             box.addView(autoStopRow)
             box.addView(SahlUi.divider(this))
+            val (autoInsertRow, _) = SahlUi.switchRow(this, getString(R.string.auto_insert_after_polish), getString(R.string.auto_insert_after_polish_desc), prefs.autoInsertAfterPolish) {
+                prefs.autoInsertAfterPolish = it
+            }
+            box.addView(autoInsertRow)
+            box.addView(SahlUi.divider(this))
             val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
                 prefs.smartTranscription = it
             }

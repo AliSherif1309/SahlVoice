@@ -97,6 +97,9 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var autoStopOnSilence: Boolean
         get() = prefs.getBoolean("auto_stop_silence", true)
         set(value) { prefs.edit().putBoolean("auto_stop_silence", value).apply() }
+    var autoInsertAfterPolish: Boolean
+        get() = prefs.getBoolean("auto_insert_after_polish", true)
+        set(value) { prefs.edit().putBoolean("auto_insert_after_polish", value).apply() }
     var smartTranscription: Boolean
         get() = prefs.getBoolean("smart_transcription", true)
         set(value) { prefs.edit().putBoolean("smart_transcription", value).apply() }
