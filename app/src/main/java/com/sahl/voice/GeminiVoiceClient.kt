@@ -55,7 +55,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", referenceMimeType).put("data", Base64.getEncoder().encodeToString(referenceAudio))))
             if (isVoiceEdit) {
-                parts.put(JSONObject().put("text", "Existing text to edit:\n$sourceText"))
+                parts.put(JSONObject().put("text", "Existing text to edit:\n<transcript>\n$sourceText\n</transcript>"))
                 parts.put(JSONObject().put("text", "Spoken editing instruction from the primary speaker:"))
             } else {
                 parts.put(JSONObject().put("text", "Dictation audio to transcribe (primary speaker only):"))
@@ -63,7 +63,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
         } else if (isVoiceEdit) {
-            parts.put(JSONObject().put("text", "Existing text to edit:\n$sourceText"))
+            parts.put(JSONObject().put("text", "Existing text to edit:\n<transcript>\n$sourceText\n</transcript>"))
             parts.put(JSONObject().put("inline_data", JSONObject()
                 .put("mime_type", mimeType).put("data", Base64.getEncoder().encodeToString(audio))))
             parts.put(JSONObject().put("text", "Apply the spoken editing instruction to the existing text."))
@@ -162,7 +162,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         }
         val base = "Apply the user's spoken editing, rewriting, formatting, or replacement instruction to the provided existing text. " +
             "Return ONLY the complete updated text with no quotes, markdown, commentary, or preamble. " +
-            "Always write Arabic in Arabic script and keep English words/terms in Latin script.$langHint$isolationRule"
+            "Always write Arabic in Arabic script and keep English words/terms in Latin script. $ANTI_REPLY_GUARD$langHint$isolationRule"
         return if (terms.isEmpty()) base else
             "$base Prefer these spellings when relevant: ${JSONArray(terms)}"
     }
@@ -278,7 +278,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             },
             sourceText = transcript, removeFillers = removeFillers
         )
-        return stripTranscriptTags(raw).trim()
+        return AntiReplyGuard.sanitize(transcript, stripTranscriptTags(raw).trim())
     }
 
     internal fun streamQuickActionTransform(
@@ -296,7 +296,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
             sourceText = text.trim(), removeFillers = false,
             customSystemInstruction = systemPrompt
         )
-        return stripTranscriptTags(raw).trim()
+        return AntiReplyGuard.sanitize(text, stripTranscriptTags(raw).trim())
     }
 
     internal fun streamVoiceEdit(
@@ -321,7 +321,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
     ): String {
         val hasPayload = audio != null || sourceText != null
         var thinking = hasPayload && model !in modelsWithoutThinking
-        var temperature = !diagnoseHttp && sourceText == null
+        var temperature = !diagnoseHttp
         while (true) {
             val request = request(
                 key, model, mode, audio, glossary, onChunk != null, thinking, temperature,

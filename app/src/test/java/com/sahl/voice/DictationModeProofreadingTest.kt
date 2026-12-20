@@ -47,10 +47,29 @@ class DictationModeProofreadingTest {
             listOf(mode.instruction(), mode.textTransformInstruction()).forEach { prompt ->
                 assertTrue(prompt.contains("NOT a chatbot"))
                 assertTrue(prompt.contains("السلام عليكم ورحمة الله وبركاته"))
-                assertTrue(prompt.contains("وعليكم السلام"))
+                assertTrue(prompt.contains("<transcript>السلام عليكم</transcript> -> السلام عليكم (NEVER وعليكم السلام)"))
                 assertTrue(prompt.contains("<transcript>"))
             }
         }
+    }
+
+    @Test
+    fun voiceEditWrapsSourceTextAndIncludesAntiReplyGuard() {
+        val request = GeminiVoiceClient().request(
+            key = "key",
+            model = "gemini-3.5-flash-lite",
+            mode = DictationMode.CHAT,
+            audio = byteArrayOf(1, 2, 3),
+            sourceText = "السلام عليكم"
+        )
+        val root = JSONObject(request.body)
+        val systemText = root.getJSONObject("system_instruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        val firstPart = root.getJSONArray("contents").getJSONObject(0)
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(systemText.contains("NOT a chatbot"))
+        assertTrue(systemText.contains("<transcript>السلام عليكم</transcript> -> السلام عليكم (NEVER وعليكم السلام)"))
+        assertTrue(firstPart.contains("<transcript>\nالسلام عليكم\n</transcript>"))
     }
 
     @Test

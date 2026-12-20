@@ -776,7 +776,8 @@ class SahlVoiceImeService : InputMethodService() {
                     glossary = glossary,
                     usage = usage
                 ) {}
-                val cleaned = ArabicPostProcessor.process(transformed)
+                val guarded = AntiReplyGuard.sanitize(sourceText, transformed)
+                val cleaned = ArabicPostProcessor.process(guarded)
                 cleaned.ifBlank { throw VoiceError.EmptyTranscript }
             }
             handler.post {
@@ -2034,6 +2035,7 @@ class SahlVoiceImeService : InputMethodService() {
 
         job = executor.submit {
             var streamed = false
+            var rawLiveTranscript = ""
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
@@ -2075,6 +2077,7 @@ class SahlVoiceImeService : InputMethodService() {
                     )
                 }
 
+                rawLiveTranscript = rawTranscript
                 if (voiceEditSource != null) {
                     VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
                 } else if (selectedMode == DictationMode.CHAT) {
@@ -2095,7 +2098,9 @@ class SahlVoiceImeService : InputMethodService() {
                                 removeFillers = smartCleanup
                             ) {}
                         }.getOrNull()
-                        val finalText = polished?.takeIf { it.isNotBlank() } ?: rawTranscript
+                        val finalText = polished?.takeIf { it.isNotBlank() }
+                            ?.let { AntiReplyGuard.sanitize(rawTranscript, it) }
+                            ?: rawTranscript
                         VoiceTranscript(cleanTranscript(finalText, smartCleanup), VoiceProvider.GEMINI)
                     } else {
                         VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
@@ -2107,10 +2112,15 @@ class SahlVoiceImeService : InputMethodService() {
                         }
                     }
                     val transformed = runCatching {
-                        geminiClient.streamTextTransform(geminiKey, geminiModel, selectedMode, rawTranscript, glossary, usage, removeFillers = smartCleanup) { delta ->
-                            commitStreamChunk(token, connection, delta, first = !streamed)
-                            streamed = true
-                        }
+                        geminiClient.streamTextTransform(
+                            geminiKey,
+                            geminiModel,
+                            selectedMode,
+                            rawTranscript,
+                            glossary,
+                            usage,
+                            removeFillers = smartCleanup
+                        ) {}
                     }.getOrElse { error ->
                         if (streamed || error is StreamCommitError) throw error
                         val audio = file.readBytes()
@@ -2134,10 +2144,10 @@ class SahlVoiceImeService : InputMethodService() {
                             hasCommittedGeminiText = { streamed }
                         )
                     }
-                    VoiceTranscript(transformed, VoiceProvider.GEMINI)
+                    VoiceTranscript(AntiReplyGuard.sanitize(rawTranscript, transformed), VoiceProvider.GEMINI)
                 }
             }
-            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null)
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null, rawTranscript = rawLiveTranscript)
         }
     }
 
@@ -2214,7 +2224,8 @@ class SahlVoiceImeService : InputMethodService() {
         selectedMode: DictationMode,
         streamed: Boolean,
         response: Result<VoiceTranscript>,
-        edited: Boolean = false
+        edited: Boolean = false,
+        rawTranscript: String = ""
     ) {
         if (token != generation || Thread.currentThread().isInterrupted) return
         val historyFailed = response.getOrNull()?.takeIf { it.text.isNotBlank() }?.let { transcript ->
@@ -2244,7 +2255,8 @@ class SahlVoiceImeService : InputMethodService() {
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.INSERTED)
                     showTranscribed(transcript.provider, edited)
                 } else {
-                    val polished = transcript.copy(text = ArabicPostProcessor.process(transcript.text))
+                    val guarded = AntiReplyGuard.sanitize(rawTranscript, transcript.text)
+                    val polished = transcript.copy(text = ArabicPostProcessor.process(guarded))
                     pendingTranscript = polished
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
