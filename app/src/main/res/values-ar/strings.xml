@@ -223,4 +223,6 @@
     <string name="clipboard_delete">حذف النص</string>
     <string name="clipboard_pinned_badge">مثبّت</string>
     <string name="kb_toggle_ai">أدوات الذكاء</string>
+    <string name="natural_chat_style">أسلوب شات طبيعي</string>
+    <string name="natural_chat_style_desc">الحفاظ على العامية الطبيعية وترقيم واتساب خفيف في وضع المحادثة</string>
 </resources>

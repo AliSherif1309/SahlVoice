@@ -38,6 +38,39 @@ internal object ArabicPostProcessor {
         return result
     }
 
+    /**
+     * Lightweight CHAT-only post-sanitizer for Natural Chat Style:
+     * strips leaked Arabic semicolons (`؛` -> space) and unrequested diacritics/shadda
+     * not present in [rawTranscript]. Never modifies FORMAL/TRANSLATE or non-natural CHAT.
+     */
+    fun sanitizeNaturalChat(
+        text: String,
+        mode: DictationMode,
+        naturalChatStyle: Boolean,
+        rawTranscript: String = ""
+    ): String {
+        if (mode != DictationMode.CHAT || !naturalChatStyle || text.isBlank()) return text
+        val allowedDiacritics = rawTranscript.filter { isArabicDiacritic(it) }.toSet()
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            when {
+                ch == '؛' -> sb.append(' ')
+                isArabicDiacritic(ch) && ch !in allowedDiacritics -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .replace(SPACE_BEFORE_ARABIC_PUNCT, "$1")
+            .replace(Regex("[ \\t]*\\n[ \\t]*"), "\n")
+            .trim()
+    }
+
+    private fun isArabicDiacritic(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x064B..0x065F || code == 0x0670
+    }
+
     private fun convertAdjacentPunctuation(input: String): String {
         val sb = StringBuilder(input.length)
         for (i in input.indices) {

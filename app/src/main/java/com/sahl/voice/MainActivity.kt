@@ -336,6 +336,16 @@ class MainActivity : Activity() {
             }
             box.addView(smartRow)
             box.addView(SahlUi.divider(this))
+            val (naturalChatRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.natural_chat_style),
+                getString(R.string.natural_chat_style_desc),
+                prefs.naturalChatStyle
+            ) {
+                prefs.naturalChatStyle = it
+            }
+            box.addView(naturalChatRow)
+            box.addView(SahlUi.divider(this))
             val (voiceEditRow, _) = SahlUi.switchRow(this, getString(R.string.voice_editing), getString(R.string.voice_editing_desc), prefs.voiceEditing) {
                 prefs.voiceEditing = it
             }
