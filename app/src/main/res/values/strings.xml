@@ -223,4 +223,6 @@
     <string name="clipboard_delete">Delete clip</string>
     <string name="clipboard_pinned_badge">Pinned</string>
     <string name="kb_toggle_ai">AI actions</string>
+    <string name="natural_chat_style">Natural Chat Style</string>
+    <string name="natural_chat_style_desc">Keep casual dialect and light WhatsApp punctuation in Chat mode</string>
 </resources>

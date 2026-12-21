@@ -2027,6 +2027,7 @@ class SahlVoiceImeService : InputMethodService() {
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
+        val naturalChat = prefs.naturalChatStyle
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
         val voiceEditSource = editSourceText
@@ -2062,7 +2063,7 @@ class SahlVoiceImeService : InputMethodService() {
                                 geminiKey, geminiModel, m, bytes, glossary, usage,
                                 mimeType = "audio/wav", removeFillers = smartCleanup,
                                 referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                                dictationLanguage = dictationLang
+                                dictationLanguage = dictationLang, naturalChatStyle = naturalChat
                             ) { delta ->
                                 commitStreamChunk(token, connection, delta, first = !streamed)
                                 streamed = true
@@ -2095,13 +2096,20 @@ class SahlVoiceImeService : InputMethodService() {
                                 rawTranscript,
                                 glossary,
                                 usage,
-                                removeFillers = smartCleanup
+                                removeFillers = smartCleanup,
+                                naturalChatStyle = naturalChat
                             ) {}
                         }.getOrNull()
                         val finalText = polished?.takeIf { it.isNotBlank() }
                             ?.let { AntiReplyGuard.sanitize(rawTranscript, it) }
                             ?: rawTranscript
-                        VoiceTranscript(cleanTranscript(finalText, smartCleanup), VoiceProvider.GEMINI)
+                        val sanitized = ArabicPostProcessor.sanitizeNaturalChat(
+                            cleanTranscript(finalText, smartCleanup),
+                            selectedMode,
+                            naturalChat,
+                            rawTranscript
+                        )
+                        VoiceTranscript(sanitized, VoiceProvider.GEMINI)
                     } else {
                         VoiceTranscript(cleanTranscript(rawTranscript, smartCleanup), VoiceProvider.GEMINI)
                     }
@@ -2130,7 +2138,7 @@ class SahlVoiceImeService : InputMethodService() {
                                     geminiKey, geminiModel, m, bytes, glossary, usage,
                                     mimeType = "audio/wav", removeFillers = smartCleanup,
                                     referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                                    dictationLanguage = dictationLang
+                                    dictationLanguage = dictationLang, naturalChatStyle = naturalChat
                                 ) { delta ->
                                     commitStreamChunk(token, connection, delta, first = !streamed)
                                     streamed = true
@@ -2147,7 +2155,7 @@ class SahlVoiceImeService : InputMethodService() {
                     VoiceTranscript(AntiReplyGuard.sanitize(rawTranscript, transformed), VoiceProvider.GEMINI)
                 }
             }
-            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null, rawTranscript = rawLiveTranscript)
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null, rawTranscript = rawLiveTranscript, naturalChatStyle = naturalChat)
         }
     }
 
@@ -2163,6 +2171,7 @@ class SahlVoiceImeService : InputMethodService() {
         val groqModel = prefs.groqModel
         val glossary = prefs.glossary
         val smartCleanup = prefs.smartTranscription
+        val naturalChat = prefs.naturalChatStyle
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
         val voiceEditSource = editSourceText
@@ -2193,7 +2202,7 @@ class SahlVoiceImeService : InputMethodService() {
                             geminiKey, geminiModel, mode, bytes, glossary, usage,
                             mimeType = mimeType, removeFillers = smartCleanup,
                             referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                            dictationLanguage = dictationLang
+                            dictationLanguage = dictationLang, naturalChatStyle = naturalChat
                         ) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
@@ -2207,7 +2216,7 @@ class SahlVoiceImeService : InputMethodService() {
                     hasCommittedGeminiText = { streamed }
                 )
             }
-            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null)
+            deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null, naturalChatStyle = naturalChat)
         }
     }
 
@@ -2225,7 +2234,8 @@ class SahlVoiceImeService : InputMethodService() {
         streamed: Boolean,
         response: Result<VoiceTranscript>,
         edited: Boolean = false,
-        rawTranscript: String = ""
+        rawTranscript: String = "",
+        naturalChatStyle: Boolean = false
     ) {
         if (token != generation || Thread.currentThread().isInterrupted) return
         val historyFailed = response.getOrNull()?.takeIf { it.text.isNotBlank() }?.let { transcript ->
@@ -2256,7 +2266,11 @@ class SahlVoiceImeService : InputMethodService() {
                     showTranscribed(transcript.provider, edited)
                 } else {
                     val guarded = AntiReplyGuard.sanitize(rawTranscript, transcript.text)
-                    val polished = transcript.copy(text = ArabicPostProcessor.process(guarded))
+                    val processed = ArabicPostProcessor.process(guarded)
+                    val finalText = ArabicPostProcessor.sanitizeNaturalChat(
+                        processed, selectedMode, naturalChatStyle, rawTranscript
+                    )
+                    val polished = transcript.copy(text = finalText)
                     pendingTranscript = polished
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
