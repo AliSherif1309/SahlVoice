@@ -125,6 +125,9 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var naturalChatStyle: Boolean
         get() = prefs.getBoolean("natural_chat_style", true)
         set(value) { prefs.edit().putBoolean("natural_chat_style", value).apply() }
+    var quickGoodnessPhrases: Boolean
+        get() = prefs.getBoolean("quick_goodness_phrases", true)
+        set(value) { prefs.edit().putBoolean("quick_goodness_phrases", value).apply() }
     var voiceEditing: Boolean
         get() = prefs.getBoolean("voice_editing", true)
         set(value) { prefs.edit().putBoolean("voice_editing", value).apply() }

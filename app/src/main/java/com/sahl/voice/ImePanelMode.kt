@@ -5,7 +5,8 @@ internal enum class ImePanelMode {
     KEYBOARD,
     NUMPAD,
     EMOJI,
-    CLIPBOARD
+    CLIPBOARD,
+    QUICK_PHRASES
 }
 
 internal enum class KeyboardLanguage {
@@ -24,11 +25,23 @@ internal object ImePanelStateMachine {
         DefaultStartPanel.KEYBOARD -> ImePanelMode.KEYBOARD
     }
 
+    fun isPanelAllowed(target: ImePanelMode, quickPhrasesEnabled: Boolean = true): Boolean =
+        target != ImePanelMode.QUICK_PHRASES || quickPhrasesEnabled
+
+    fun resolveVisiblePanel(
+        current: ImePanelMode,
+        quickPhrasesEnabled: Boolean,
+        defaultReturn: ImePanelMode = ImePanelMode.VOICE
+    ): ImePanelMode = if (!isPanelAllowed(current, quickPhrasesEnabled)) defaultReturn else current
+
     fun toggle(
         current: ImePanelMode,
         target: ImePanelMode,
-        defaultReturn: ImePanelMode = ImePanelMode.VOICE
+        defaultReturn: ImePanelMode = ImePanelMode.VOICE,
+        quickPhrasesEnabled: Boolean = true
     ): ImePanelMode = when {
+        !isPanelAllowed(target, quickPhrasesEnabled) ->
+            resolveVisiblePanel(current, quickPhrasesEnabled, defaultReturn)
         target == ImePanelMode.VOICE -> ImePanelMode.VOICE
         target == ImePanelMode.KEYBOARD -> ImePanelMode.KEYBOARD
         current == target -> defaultReturn

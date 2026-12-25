@@ -1,10 +1,14 @@
 package com.sahl.voice
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -12,13 +16,142 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.*
 import java.util.Locale
+
+class SahlToggleView(context: Context) : View(context), Checkable {
+    private var checkedState = false
+    private var thumbFraction = 0f
+    private var animator: ValueAnimator? = null
+    private var listener: ((Boolean) -> Unit)? = null
+
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val trackRect = RectF()
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    fun setOnCheckedChangeListener(onChange: ((Boolean) -> Unit)?) {
+        listener = onChange
+    }
+
+    fun setCheckedSilently(checked: Boolean) {
+        if (checkedState == checked && thumbFraction == (if (checked) 1f else 0f)) return
+        checkedState = checked
+        animator?.cancel()
+        thumbFraction = if (checked) 1f else 0f
+        invalidate()
+    }
+
+    override fun isChecked(): Boolean = checkedState
+
+    override fun setChecked(checked: Boolean) {
+        if (checkedState == checked) return
+        checkedState = checked
+        val target = if (checked) 1f else 0f
+        animator?.cancel()
+        if (isAttachedToWindow) {
+            animator = ValueAnimator.ofFloat(thumbFraction, target).apply {
+                duration = 150L
+                addUpdateListener {
+                    thumbFraction = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            thumbFraction = target
+            invalidate()
+        }
+        listener?.invoke(checked)
+    }
+
+    override fun toggle() {
+        isChecked = !checkedState
+    }
+
+    override fun performClick(): Boolean {
+        toggle()
+        return super.performClick()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val desiredW = SahlUi.dp(context, 48)
+        val desiredH = SahlUi.dp(context, 28)
+        setMeasuredDimension(
+            resolveSize(desiredW, widthMeasureSpec),
+            resolveSize(desiredH, heightMeasureSpec)
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val darkMode = SahlUi.dark(context)
+        val stroke = SahlUi.dpF(context, 1).coerceAtLeast(1f)
+        val halfStroke = stroke / 2f
+        val radius = h / 2f
+        trackRect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke)
+
+        trackPaint.color = when {
+            checkedState -> SahlUi.EMERALD
+            darkMode -> SahlUi.CARD_EMERALD
+            else -> 0xFFD2E1DC.toInt()
+        }
+        canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
+
+        borderPaint.strokeWidth = stroke
+        borderPaint.color = when {
+            checkedState -> SahlUi.GOLD_BRIGHT
+            darkMode -> SahlUi.BORDER_EMERALD
+            else -> SahlUi.border(context)
+        }
+        canvas.drawRoundRect(trackRect, radius, radius, borderPaint)
+
+        val inset = SahlUi.dpF(context, 4)
+        val thumbRadius = ((h - inset * 2f) / 2f).coerceAtLeast(2f)
+        val travel = (w - inset * 2f - thumbRadius * 2f).coerceAtLeast(0f)
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val visualFraction = if (rtl) 1f - thumbFraction else thumbFraction
+        val cx = inset + thumbRadius + travel * visualFraction
+        val cy = h / 2f
+        thumbPaint.color = when {
+            checkedState -> Color.WHITE
+            darkMode -> 0xFF9EB5AD.toInt()
+            else -> Color.WHITE
+        }
+        canvas.drawCircle(cx, cy, thumbRadius, thumbPaint)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        info.isChecked = checkedState
+    }
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        animator = null
+        super.onDetachedFromWindow()
+    }
+}
 
 object SahlUi {
     const val EMERALD = 0xFF059669.toInt()
     const val EMERALD_BRIGHT = 0xFF10B981.toInt()
+    const val DEEP_EMERALD = 0xFF091E18.toInt()
+    const val CARD_EMERALD = 0xFF0E2A22.toInt()
+    const val BORDER_EMERALD = 0xFF133128.toInt()
     const val GOLD = 0xFFD4A359.toInt()
+    const val GOLD_BRIGHT = 0xFFE5BC54.toInt()
 
     fun localized(context: Context): Context {
         val tag = SecurePrefs(context).language
@@ -141,7 +274,7 @@ object SahlUi {
         subtitle: String? = null,
         initial: Boolean,
         onToggle: (Boolean) -> Unit
-    ): Pair<LinearLayout, Switch> {
+    ): Pair<LinearLayout, SahlToggleView> {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -164,18 +297,14 @@ object SahlUi {
                 textDirection = View.TEXT_DIRECTION_LOCALE
             })
         }
-        val toggle = Switch(c).apply {
-            isChecked = initial
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            trackTintList = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(EMERALD, if (dark(c)) 0xFF33413D.toInt() else 0xFFB8C9C3.toInt())
-            )
-            setOnCheckedChangeListener { _, checked -> onToggle(checked) }
+        val toggle = SahlToggleView(c).apply {
+            contentDescription = title
+            setCheckedSilently(initial)
+            setOnCheckedChangeListener { checked -> onToggle(checked) }
         }
         row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(c, 12) })
-        row.addView(toggle, LinearLayout.LayoutParams(-2, -2))
-        row.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+        row.addView(toggle, LinearLayout.LayoutParams(dp(c, 48), dp(c, 28)))
+        row.setOnClickListener { toggle.toggle() }
         return row to toggle
     }
 

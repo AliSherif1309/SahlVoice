@@ -225,4 +225,10 @@
     <string name="kb_toggle_ai">AI actions</string>
     <string name="natural_chat_style">Natural Chat Style</string>
     <string name="natural_chat_style_desc">Keep casual dialect and light WhatsApp punctuation in Chat mode</string>
+    <string name="panel_quick_phrases">Quick Goodness Phrases</string>
+    <string name="quick_goodness_phrases">Quick Goodness Phrases</string>
+    <string name="quick_goodness_phrases_desc">Show 1-tap Islamic and kind greetings button in the keyboard toolbar</string>
+    <string name="quick_phrases_prayer_badge">Prayer time</string>
+    <string name="quick_phrases_friday_badge">Friday</string>
+    <string name="quick_phrases_close">Close quick phrases</string>
 </resources>
