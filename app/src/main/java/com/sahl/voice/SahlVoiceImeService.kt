@@ -45,6 +45,7 @@ class SahlVoiceImeService : InputMethodService() {
     private var showAiInKbTopBar = false
     private var clipboardManager: ClipboardManager? = null
     private var clipboardItems: List<ClipboardItem> = emptyList()
+    @Volatile private var unionPrayerContext: UnionPrayerContext = UnionPrayerContext.STANDALONE
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureCurrentPrimaryClip()
     }
@@ -99,6 +100,12 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var clipboardContainer: LinearLayout
     private lateinit var clipboardListHost: LinearLayout
     private lateinit var clipboardToggleBtn: ImageButton
+    private lateinit var quickPhrasesContainer: LinearLayout
+    private lateinit var quickPhrasesListHost: LinearLayout
+    private lateinit var quickPhrasesContextBadge: TextView
+    private lateinit var quickPhrasesLangBtn: Button
+    private lateinit var quickPhrasesToggleBtn: ImageButton
+    private lateinit var kbQuickPhrasesBtn: ImageButton
     private lateinit var kbSuggestionStrip: LinearLayout
     private lateinit var kbAiStrip: LinearLayout
     private lateinit var kbSuggestionToggleBtn: Button
@@ -205,6 +212,7 @@ class SahlVoiceImeService : InputMethodService() {
             cachedUnigrams = lexiconDb.getUnigramsMap()
             handler.post { refreshKeyboardSuggestions() }
         }
+        refreshUnionPrayerContextAsync()
     }
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View {
@@ -223,6 +231,7 @@ class SahlVoiceImeService : InputMethodService() {
         emojiCategory = if (RecentEmojiStore.decode(prefs.recentEmojis).isNotEmpty()) EmojiCategory.RECENT else EmojiCategory.SMILEYS
         emojiContainer = buildEmojiView()
         clipboardContainer = buildClipboardView()
+        quickPhrasesContainer = buildQuickPhrasesView()
         inputRoot?.keepScreenOn = false
         inputRoot = panel
         panel.keepScreenOn = recording
@@ -416,54 +425,66 @@ class SahlVoiceImeService : InputMethodService() {
         panel.addView(numpadContainer, LinearLayout.LayoutParams(-1, -2))
         panel.addView(emojiContainer, LinearLayout.LayoutParams(-1, -2))
         panel.addView(clipboardContainer, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(quickPhrasesContainer, LinearLayout.LayoutParams(-1, -2))
         val utilities = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         utilitiesRow = utilities
-        val utilGap = SahlUi.dp(ui, 6)
+        val utilGap = SahlUi.dp(ui, 4)
         micReturnBtn = SahlUi.icon(ui, R.drawable.ic_mic, R.string.panel_voice) { switchPanel(ImePanelMode.VOICE) }.apply {
             imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
             background = SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 12))
-            minimumWidth = SahlUi.dp(ui, 46)
+            minimumWidth = SahlUi.dp(ui, 38)
             minimumHeight = SahlUi.dp(ui, 44)
+            setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
         }
         numpadToggleBtn = Button(ui).apply {
             text = "123"
             isAllCaps = false
-            textSize = 13.5f
+            textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             contentDescription = getStringFromUi(R.string.panel_numpad)
             backgroundTintList = null
             minHeight = SahlUi.dp(ui, 44)
             minimumHeight = SahlUi.dp(ui, 44)
-            minWidth = SahlUi.dp(ui, 48)
-            minimumWidth = SahlUi.dp(ui, 48)
-            setPadding(SahlUi.dp(ui, 8), 0, SahlUi.dp(ui, 8), 0)
+            minWidth = SahlUi.dp(ui, 42)
+            minimumWidth = SahlUi.dp(ui, 42)
+            setPadding(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
             setOnClickListener { switchPanel(ImePanelMode.NUMPAD) }
         }
         emojiToggleBtn = SahlUi.icon(ui, R.drawable.ic_emoji, R.string.panel_emoji) {
             switchPanel(ImePanelMode.EMOJI)
         }.apply {
-            minimumWidth = SahlUi.dp(ui, 44)
+            minimumWidth = SahlUi.dp(ui, 38)
             minimumHeight = SahlUi.dp(ui, 44)
-            setPadding(SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10))
+            setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
         }
         clipboardToggleBtn = SahlUi.icon(ui, R.drawable.ic_clipboard, R.string.panel_clipboard) {
             switchPanel(ImePanelMode.CLIPBOARD)
         }.apply {
-            minimumWidth = SahlUi.dp(ui, 44)
+            minimumWidth = SahlUi.dp(ui, 38)
             minimumHeight = SahlUi.dp(ui, 44)
-            setPadding(SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10), SahlUi.dp(ui, 10))
+            setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
         }
-        utilities.addView(micReturnBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
-        utilities.addView(numpadToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 48), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
-        utilities.addView(emojiToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
-        utilities.addView(clipboardToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 44), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
-        utilities.addView(SahlUi.icon(ui, R.drawable.ic_space, R.string.space) { currentInputConnection?.commitText(" ", 1) },
-            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 2.2f).apply { marginEnd = utilGap })
-        utilities.addView(SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) { currentInputConnection?.commitText("\n", 1) },
-            LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f))
+        quickPhrasesToggleBtn = SahlUi.icon(ui, R.drawable.ic_goodness_phrases, R.string.panel_quick_phrases) {
+            switchPanel(ImePanelMode.QUICK_PHRASES)
+        }.apply {
+            minimumWidth = SahlUi.dp(ui, 38)
+            minimumHeight = SahlUi.dp(ui, 44)
+            setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
+        }
+        utilities.addView(micReturnBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(numpadToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 42), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(emojiToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(clipboardToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(quickPhrasesToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 44)).apply { marginEnd = utilGap })
+        utilities.addView(SahlUi.icon(ui, R.drawable.ic_space, R.string.space) { currentInputConnection?.commitText(" ", 1) }.apply {
+            minimumWidth = SahlUi.dp(ui, 36)
+        }, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 2.0f).apply { marginEnd = utilGap })
+        utilities.addView(SahlUi.icon(ui, R.drawable.ic_newline, R.string.newline) { currentInputConnection?.commitText("\n", 1) }.apply {
+            minimumWidth = SahlUi.dp(ui, 36)
+        }, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1f))
         panel.addView(utilities, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(ui, 4) })
         applyPanelMode()
         // Only bottom/side system insets belong to an IME window, never the status bar.
@@ -592,13 +613,24 @@ class SahlVoiceImeService : InputMethodService() {
 
     private fun switchPanel(target: ImePanelMode) {
         if (recording || busy) return
+        val quickPhrasesEnabled = prefs.quickGoodnessPhrases
+        if (!ImePanelStateMachine.isPanelAllowed(target, quickPhrasesEnabled)) return
         dismissVariantPopup()
-        if (target == ImePanelMode.NUMPAD || target == ImePanelMode.EMOJI || target == ImePanelMode.CLIPBOARD) {
+        if (target == ImePanelMode.NUMPAD ||
+            target == ImePanelMode.EMOJI ||
+            target == ImePanelMode.CLIPBOARD ||
+            target == ImePanelMode.QUICK_PHRASES
+        ) {
             if (panelMode == ImePanelMode.VOICE || panelMode == ImePanelMode.KEYBOARD) {
                 returnPanel = panelMode
             }
         }
-        panelMode = ImePanelStateMachine.toggle(panelMode, target, defaultReturn = returnPanel)
+        panelMode = ImePanelStateMachine.toggle(
+            current = panelMode,
+            target = target,
+            defaultReturn = returnPanel,
+            quickPhrasesEnabled = quickPhrasesEnabled
+        )
         if (panelMode == ImePanelMode.VOICE || panelMode == ImePanelMode.KEYBOARD) {
             returnPanel = panelMode
         }
@@ -607,6 +639,9 @@ class SahlVoiceImeService : InputMethodService() {
             renderEmojiGrid()
         } else if (panelMode == ImePanelMode.CLIPBOARD) {
             renderClipboardList()
+        } else if (panelMode == ImePanelMode.QUICK_PHRASES) {
+            renderQuickPhrasesPanel()
+            refreshUnionPrayerContextAsync()
         } else if (panelMode == ImePanelMode.KEYBOARD) {
             renderKeyboardSmartEnter()
             refreshKeyboardSuggestions()
@@ -615,12 +650,21 @@ class SahlVoiceImeService : InputMethodService() {
     }
 
     private fun applyPanelMode() {
-        if (!::voiceContainer.isInitialized || !::keyboardContainer.isInitialized || !::numpadContainer.isInitialized || !::emojiContainer.isInitialized || !::clipboardContainer.isInitialized) return
+        if (!::voiceContainer.isInitialized ||
+            !::keyboardContainer.isInitialized ||
+            !::numpadContainer.isInitialized ||
+            !::emojiContainer.isInitialized ||
+            !::clipboardContainer.isInitialized ||
+            !::quickPhrasesContainer.isInitialized
+        ) return
+        val quickPhrasesEnabled = prefs.quickGoodnessPhrases
+        panelMode = ImePanelStateMachine.resolveVisiblePanel(panelMode, quickPhrasesEnabled, returnPanel)
         voiceContainer.visibility = if (panelMode == ImePanelMode.VOICE) View.VISIBLE else View.GONE
         keyboardContainer.visibility = if (panelMode == ImePanelMode.KEYBOARD) View.VISIBLE else View.GONE
         numpadContainer.visibility = if (panelMode == ImePanelMode.NUMPAD) View.VISIBLE else View.GONE
         emojiContainer.visibility = if (panelMode == ImePanelMode.EMOJI) View.VISIBLE else View.GONE
         clipboardContainer.visibility = if (panelMode == ImePanelMode.CLIPBOARD) View.VISIBLE else View.GONE
+        quickPhrasesContainer.visibility = if (panelMode == ImePanelMode.QUICK_PHRASES) View.VISIBLE else View.GONE
         if (::utilitiesRow.isInitialized) {
             utilitiesRow.visibility = if (panelMode == ImePanelMode.KEYBOARD) View.GONE else View.VISIBLE
         }
@@ -660,6 +704,22 @@ class SahlVoiceImeService : InputMethodService() {
             } else {
                 SahlUi.subShape(ui, 12)
             }
+        }
+        if (::quickPhrasesToggleBtn.isInitialized) {
+            quickPhrasesToggleBtn.visibility = if (quickPhrasesEnabled) View.VISIBLE else View.GONE
+            val active = panelMode == ImePanelMode.QUICK_PHRASES
+            quickPhrasesToggleBtn.isSelected = active
+            quickPhrasesToggleBtn.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (active) SahlUi.DEEP_EMERALD else SahlUi.GOLD_BRIGHT
+            )
+            quickPhrasesToggleBtn.background = if (active) {
+                SahlUi.shape(SahlUi.GOLD_BRIGHT, SahlUi.dpF(ui, 12))
+            } else {
+                kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 12)
+            }
+        }
+        if (::kbQuickPhrasesBtn.isInitialized) {
+            kbQuickPhrasesBtn.visibility = if (quickPhrasesEnabled) View.VISIBLE else View.GONE
         }
     }
 
@@ -846,12 +906,12 @@ class SahlVoiceImeService : InputMethodService() {
         }.apply {
             imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
             background = kbKeyDrawable(0xFF0B5D4B.toInt(), 0xFF133128.toInt(), 10)
-            minimumWidth = SahlUi.dp(ui, 40)
+            minimumWidth = SahlUi.dp(ui, 36)
             minimumHeight = SahlUi.dp(ui, 36)
-            setPadding(SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8), SahlUi.dp(ui, 8))
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
         }
-        topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 40), SahlUi.dp(ui, 36)).apply {
-            marginEnd = SahlUi.dp(ui, 6)
+        topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 36), SahlUi.dp(ui, 36)).apply {
+            marginEnd = SahlUi.dp(ui, 5)
         })
         kbSuggestionStrip = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -937,26 +997,39 @@ class SahlVoiceImeService : InputMethodService() {
         topBar.addView(kbSuggestionToggleBtn, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 32)).apply {
             marginStart = SahlUi.dp(ui, 4)
         })
+        kbQuickPhrasesBtn = SahlUi.icon(ui, R.drawable.ic_goodness_phrases, R.string.panel_quick_phrases) {
+            switchPanel(ImePanelMode.QUICK_PHRASES)
+        }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
+            minimumWidth = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 32)
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.GOLD_BRIGHT)
+            visibility = if (prefs.quickGoodnessPhrases) View.VISIBLE else View.GONE
+        }
+        topBar.addView(kbQuickPhrasesBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 30), SahlUi.dp(ui, 32)).apply {
+            marginStart = SahlUi.dp(ui, 2)
+        })
         val kbClipboardBtn = SahlUi.icon(ui, R.drawable.ic_clipboard, R.string.panel_clipboard) {
             switchPanel(ImePanelMode.CLIPBOARD)
         }.apply {
             background = null
-            setPadding(SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6))
-            minimumWidth = SahlUi.dp(ui, 32)
+            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
+            minimumWidth = SahlUi.dp(ui, 30)
             minimumHeight = SahlUi.dp(ui, 32)
             imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
         }
-        topBar.addView(kbClipboardBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 32), SahlUi.dp(ui, 32)).apply {
+        topBar.addView(kbClipboardBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 30), SahlUi.dp(ui, 32)).apply {
             marginStart = SahlUi.dp(ui, 2)
         })
         val kbSettingsBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.open_setup) { openSetup() }.apply {
             background = null
-            setPadding(SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6))
-            minimumWidth = SahlUi.dp(ui, 32)
+            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
+            minimumWidth = SahlUi.dp(ui, 30)
             minimumHeight = SahlUi.dp(ui, 32)
             imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
         }
-        topBar.addView(kbSettingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 32), SahlUi.dp(ui, 32)))
+        topBar.addView(kbSettingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 30), SahlUi.dp(ui, 32)))
         syncKbTopBarMode()
         container.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 4) })
 
@@ -1812,6 +1885,231 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
 
+    private fun refreshUnionPrayerContextAsync() {
+        runCatching {
+            lexiconExecutor.submit {
+                val latest = SahlPrayerStateReader.read(this)
+                if (latest != unionPrayerContext) {
+                    unionPrayerContext = latest
+                    handler.post {
+                        if (panelMode == ImePanelMode.QUICK_PHRASES) {
+                            renderQuickPhrasesPanel()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildQuickPhrasesView(): LinearLayout {
+        val container = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, SahlUi.dp(ui, 2), 0, SahlUi.dp(ui, 4))
+        }
+        val header = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = SahlUi.text(ui, getStringFromUi(R.string.quick_goodness_phrases), 13.5f).apply {
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.GOLD_BRIGHT)
+        }
+        quickPhrasesContextBadge = SahlUi.badge(
+            ui,
+            "",
+            0x28E5BC54,
+            SahlUi.GOLD_BRIGHT,
+            0x55E5BC54
+        ).apply {
+            visibility = View.GONE
+        }
+        quickPhrasesLangBtn = Button(ui).apply {
+            isAllCaps = false
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.GOLD_BRIGHT)
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+            backgroundTintList = null
+            contentDescription = getStringFromUi(R.string.kb_switch_lang)
+            minWidth = SahlUi.dp(ui, 36)
+            minimumWidth = SahlUi.dp(ui, 36)
+            minHeight = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
+            setPaddingRelative(SahlUi.dp(ui, 8), 0, SahlUi.dp(ui, 8), 0)
+            setOnClickListener {
+                keyboardLanguage = if (keyboardLanguage == KeyboardLanguage.AR) KeyboardLanguage.EN else KeyboardLanguage.AR
+                prefs.keyboardLanguage = keyboardLanguage
+                shiftState = ShiftState.OFF
+                performKeyHaptic()
+                renderKeyboardRows()
+                refreshKeyboardBottomChrome()
+                renderQuickPhrasesPanel()
+            }
+        }
+        val closeBtn = SahlUi.icon(ui, R.drawable.ic_cancel, R.string.quick_phrases_close) {
+            switchPanel(ImePanelMode.QUICK_PHRASES)
+        }.apply {
+            background = null
+            minimumWidth = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
+            setPadding(SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6))
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(quickPhrasesContextBadge, LinearLayout.LayoutParams(-2, -2).apply {
+            marginEnd = SahlUi.dp(ui, 6)
+        })
+        header.addView(quickPhrasesLangBtn, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)).apply {
+            marginEnd = SahlUi.dp(ui, 4)
+        })
+        header.addView(closeBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 30), SahlUi.dp(ui, 30)))
+        container.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+
+        val scroll = ScrollView(ui).apply { isVerticalScrollBarEnabled = true }
+        quickPhrasesListHost = LinearLayout(ui).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(quickPhrasesListHost)
+        container.addView(scroll, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 168)))
+        renderQuickPhrasesPanel()
+        return container
+    }
+
+    private fun renderQuickPhrasesPanel() {
+        if (!::quickPhrasesListHost.isInitialized) return
+        quickPhrasesListHost.removeAllViews()
+        if (::quickPhrasesLangBtn.isInitialized) {
+            quickPhrasesLangBtn.text = if (keyboardLanguage == KeyboardLanguage.AR) "EN" else "ع"
+        }
+        val items = QuickGoodnessPhrases.phrasesFor(keyboardLanguage, unionPrayerContext)
+        if (::quickPhrasesContextBadge.isInitialized) {
+            val topHighlight = items.firstOrNull()?.highlight ?: GoodnessPhraseHighlight.NONE
+            when (topHighlight) {
+                GoodnessPhraseHighlight.PRAYER_WINDOW -> {
+                    quickPhrasesContextBadge.text = getStringFromUi(R.string.quick_phrases_prayer_badge)
+                    quickPhrasesContextBadge.visibility = View.VISIBLE
+                }
+                GoodnessPhraseHighlight.FRIDAY -> {
+                    quickPhrasesContextBadge.text = getStringFromUi(R.string.quick_phrases_friday_badge)
+                    quickPhrasesContextBadge.visibility = View.VISIBLE
+                }
+                GoodnessPhraseHighlight.NONE -> {
+                    quickPhrasesContextBadge.visibility = View.GONE
+                }
+            }
+        }
+
+        val isAr = keyboardLanguage == KeyboardLanguage.AR
+        val rowDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        val rowGap = SahlUi.dp(ui, 6)
+        val colGap = SahlUi.dp(ui, 6)
+
+        var idx = 0
+        while (idx < items.size) {
+            val current = items[idx]
+            if (QuickGoodnessPhrases.isFullWidthPhrase(current)) {
+                val chip = buildGoodnessPhraseButton(current, isAr, fullWidth = true)
+                quickPhrasesListHost.addView(chip, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = rowGap
+                })
+                idx++
+            } else {
+                val next = items.getOrNull(idx + 1)?.takeUnless { QuickGoodnessPhrases.isFullWidthPhrase(it) }
+                if (next != null) {
+                    val pairRow = LinearLayout(ui).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        layoutDirection = rowDirection
+                    }
+                    pairRow.addView(
+                        buildGoodnessPhraseButton(current, isAr, fullWidth = false),
+                        LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = colGap }
+                    )
+                    pairRow.addView(
+                        buildGoodnessPhraseButton(next, isAr, fullWidth = false),
+                        LinearLayout.LayoutParams(0, -1, 1f)
+                    )
+                    quickPhrasesListHost.addView(pairRow, LinearLayout.LayoutParams(-1, -2).apply {
+                        bottomMargin = rowGap
+                    })
+                    idx += 2
+                } else {
+                    val chip = buildGoodnessPhraseButton(current, isAr, fullWidth = true)
+                    quickPhrasesListHost.addView(chip, LinearLayout.LayoutParams(-1, -2).apply {
+                        bottomMargin = rowGap
+                    })
+                    idx++
+                }
+            }
+        }
+    }
+
+    private fun buildGoodnessPhraseButton(
+        item: GoodnessPhraseItem,
+        isArabic: Boolean,
+        fullWidth: Boolean
+    ): Button {
+        val highlighted = item.highlight != GoodnessPhraseHighlight.NONE
+        val darkMode = SahlUi.dark(ui)
+        val fillColor = when {
+            highlighted && darkMode -> SahlUi.DEEP_EMERALD
+            highlighted -> 0xFFE6F4EE.toInt()
+            darkMode -> SahlUi.CARD_EMERALD
+            else -> SahlUi.subSurface(ui)
+        }
+        val strokeColor = when {
+            highlighted -> SahlUi.GOLD_BRIGHT
+            darkMode -> SahlUi.BORDER_EMERALD
+            else -> SahlUi.border(ui)
+        }
+        val strokeWidthPx = SahlUi.dp(ui, if (highlighted) 2 else 1).coerceAtLeast(1)
+        val bg = android.graphics.drawable.GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = SahlUi.dpF(ui, 12)
+            setStroke(strokeWidthPx, strokeColor)
+        }
+        val textColor = when {
+            highlighted && darkMode -> SahlUi.GOLD_BRIGHT
+            else -> SahlUi.ink(ui)
+        }
+        return Button(ui).apply {
+            text = item.text
+            isAllCaps = false
+            textSize = if (isArabic) 14f else 13f
+            typeface = if (highlighted) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            setTextColor(textColor)
+            background = bg
+            backgroundTintList = null
+            textDirection = if (isArabic) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+            layoutDirection = if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            gravity = if (fullWidth) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
+            minHeight = SahlUi.dp(ui, 42)
+            minimumHeight = SahlUi.dp(ui, 42)
+            minWidth = 0
+            minimumWidth = 0
+            setPaddingRelative(
+                SahlUi.dp(ui, 12),
+                SahlUi.dp(ui, 8),
+                SahlUi.dp(ui, 12),
+                SahlUi.dp(ui, 8)
+            )
+            setOnClickListener { insertGoodnessPhrase(item.text) }
+        }
+    }
+
+    private fun insertGoodnessPhrase(phrase: String) {
+        val ic = currentInputConnection ?: return
+        performKeyHaptic()
+        val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+        val hasSelection = !ic.getSelectedText(0).isNullOrEmpty()
+        val toCommit = QuickGoodnessPhrases.formatForCommit(
+            phrase = phrase,
+            textBeforeCursor = before,
+            hasSelection = hasSelection
+        )
+        ic.commitText(toCommit, 1)
+        lastAutoCorrection = null
+    }
+
     private fun openSetup() { resetSession(); startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun shouldUseLiveStreaming(): Boolean =
         prefs.liveStreaming &&
@@ -2439,6 +2737,7 @@ class SahlVoiceImeService : InputMethodService() {
     }
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info,restarting)
+        refreshUnionPrayerContextAsync()
         // Rebuild with the latest saved language, theme and default mode.
         setInputView(onCreateInputView())
     }

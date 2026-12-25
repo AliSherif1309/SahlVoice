@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     private lateinit var keyStatus: TextView
     private lateinit var test: Button
     private lateinit var headerBadge: TextView
-    private lateinit var myVoiceToggle: Switch
+    private lateinit var myVoiceToggle: SahlToggleView
     private lateinit var voiceProfileTitle: TextView
     private lateinit var voiceProfileIcon: TextView
     private lateinit var voiceProfileRecordBtn: Button
@@ -346,6 +346,16 @@ class MainActivity : Activity() {
             }
             box.addView(naturalChatRow)
             box.addView(SahlUi.divider(this))
+            val (quickPhrasesRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.quick_goodness_phrases),
+                getString(R.string.quick_goodness_phrases_desc),
+                prefs.quickGoodnessPhrases
+            ) {
+                prefs.quickGoodnessPhrases = it
+            }
+            box.addView(quickPhrasesRow)
+            box.addView(SahlUi.divider(this))
             val (voiceEditRow, _) = SahlUi.switchRow(this, getString(R.string.voice_editing), getString(R.string.voice_editing_desc), prefs.voiceEditing) {
                 prefs.voiceEditing = it
             }
@@ -506,17 +516,13 @@ class MainActivity : Activity() {
             textDirection = View.TEXT_DIRECTION_LOCALE
             setPadding(0, SahlUi.dp(this@MainActivity, 2), 0, 0)
         })
-        myVoiceToggle = Switch(this).apply {
-            isChecked = prefs.myVoiceOnly
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            trackTintList = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(SahlUi.EMERALD, if (SahlUi.dark(this@MainActivity)) 0xFF33413D.toInt() else 0xFFB8C9C3.toInt())
-            )
-            setOnCheckedChangeListener { _, checked -> prefs.myVoiceOnly = checked }
+        myVoiceToggle = SahlToggleView(this).apply {
+            contentDescription = getString(R.string.my_voice_only)
+            setCheckedSilently(prefs.myVoiceOnly)
+            setOnCheckedChangeListener { checked -> prefs.myVoiceOnly = checked }
         }
         header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
-        header.addView(myVoiceToggle, LinearLayout.LayoutParams(-2, -2))
+        header.addView(myVoiceToggle, LinearLayout.LayoutParams(SahlUi.dp(this, 48), SahlUi.dp(this, 28)))
         box.addView(header)
 
         val profileStrip = LinearLayout(this).apply {
@@ -563,7 +569,7 @@ class MainActivity : Activity() {
 
     private fun refreshVoiceProfileCard() {
         if (!::voiceProfileTitle.isInitialized) return
-        myVoiceToggle.isChecked = prefs.myVoiceOnly
+        myVoiceToggle.setCheckedSilently(prefs.myVoiceOnly)
         val enrolled = voiceProfile.hasProfile()
         if (enrolled) {
             val sec = prefs.voiceProfileDurationSec.coerceAtLeast(2)

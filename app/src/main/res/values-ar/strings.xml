@@ -225,4 +225,10 @@
     <string name="kb_toggle_ai">أدوات الذكاء</string>
     <string name="natural_chat_style">أسلوب شات طبيعي</string>
     <string name="natural_chat_style_desc">الحفاظ على العامية الطبيعية وترقيم واتساب خفيف في وضع المحادثة</string>
+    <string name="panel_quick_phrases">عبارات الخير السريعة</string>
+    <string name="quick_goodness_phrases">عبارات الخير السريعة</string>
+    <string name="quick_goodness_phrases_desc">إظهار زر العبارات الإسلامية والتحيات الطيبة بضغطة واحدة في شريط لوحة المفاتيح</string>
+    <string name="quick_phrases_prayer_badge">وقت الصلاة</string>
+    <string name="quick_phrases_friday_badge">الجمعة</string>
+    <string name="quick_phrases_close">إغلاق العبارات السريعة</string>
 </resources>
