@@ -101,12 +101,34 @@ internal object EmojiCatalog {
         "🇵🇸" to listOf("palestine", "فلسطين")
     )
 
+    val QUICK_FILTERS: List<Pair<String, String>> = listOf(
+        "😂" to "laugh",
+        "❤️" to "love",
+        "👍" to "ok",
+        "🤲" to "pray",
+        "🔥" to "fire",
+        "🎉" to "party",
+        "💼" to "work",
+        "🌙" to "night"
+    )
+
+    fun suggestForWord(rawWord: String): String? {
+        val norm = ArabicNormalizer.normalizeKey(rawWord)
+        if (norm.length < 2) return null
+        for ((emoji, tags) in keywordIndex) {
+            if (tags.any { ArabicNormalizer.normalizeKey(it) == norm }) {
+                return emoji
+            }
+        }
+        return null
+    }
+
     fun search(query: String): List<String> {
-        val q = query.trim().lowercase()
+        val q = ArabicNormalizer.normalizeKey(query)
         if (q.isEmpty()) return smileys.take(24)
         val matched = LinkedHashSet<String>()
         for ((emoji, tags) in keywordIndex) {
-            if (tags.any { it.contains(q) }) matched.add(emoji)
+            if (tags.any { ArabicNormalizer.normalizeKey(it).contains(q) }) matched.add(emoji)
         }
         return matched.toList()
     }

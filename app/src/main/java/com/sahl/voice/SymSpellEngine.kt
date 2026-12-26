@@ -110,7 +110,8 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         rawInput: String,
         limit: Int = 3,
         personalUnigrams: Map<String, Int> = emptyMap(),
-        bigramHints: Map<String, Int> = emptyMap()
+        bigramHints: Map<String, Int> = emptyMap(),
+        preferredLanguage: KeyboardLanguage? = null
     ): List<SuggestionCandidate> {
         val input = rawInput.trim()
         if (input.isEmpty()) return emptyList()
@@ -121,9 +122,10 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         synchronized(lock) {
             // Exact normalized match (e.g. "اخبارك" -> "أخبارك", "تاشيره" -> "تأشيرة", "ايه" -> "إيه")
             canonicalByKey[inputKey]?.let { (canonical, baseFreq) ->
-                val isDiff = canonical != input
-                candidates[canonical] = SuggestionCandidate(
-                    text = canonical,
+                val adjusted = KeyboardLayouts.preserveCase(input, canonical)
+                val isDiff = adjusted != input
+                candidates[adjusted] = SuggestionCandidate(
+                    text = adjusted,
                     distance = 0,
                     score = PersonalLexiconScorer.score(
                         baseFreq = baseFreq,
@@ -132,7 +134,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                         personalUnigramCount = personalUnigrams[canonical] ?: 0,
                         bigramCount = bigramHints[canonical] ?: 0,
                         isPrefix = false
-                    ),
+                    ) + languageBonus(canonical, preferredLanguage),
                     isCorrection = isDiff
                 )
             }
@@ -147,7 +149,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                 if (direct != null && checkedKeys.add(del)) {
                     val dist = damerauLevenshtein(inputKey, del)
                     if (dist in 1..maxEditDistance) {
-                        addCandidateLocked(candidates, del, direct.first, direct.second, dist, input, personalUnigrams, bigramHints, false)
+                        addCandidateLocked(candidates, del, direct.first, direct.second, dist, input, personalUnigrams, bigramHints, false, preferredLanguage)
                     }
                 }
                 val indexed = deleteIndex[del] ?: continue
@@ -156,7 +158,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                     val dist = damerauLevenshtein(inputKey, dictKey)
                     if (dist in 1..maxEditDistance) {
                         val (canonical, baseFreq) = canonicalByKey[dictKey] ?: continue
-                        addCandidateLocked(candidates, dictKey, canonical, baseFreq, dist, input, personalUnigrams, bigramHints, false)
+                        addCandidateLocked(candidates, dictKey, canonical, baseFreq, dist, input, personalUnigrams, bigramHints, false, preferredLanguage)
                     }
                 }
             }
@@ -180,7 +182,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                                         personalUnigramCount = personalUnigrams[combined] ?: 0,
                                         bigramCount = bigramHints[combined] ?: 0,
                                         isPrefix = false
-                                    ) - 8.0,
+                                    ) - 8.0 + languageBonus(combined, preferredLanguage),
                                     isCorrection = true
                                 )
                             }
@@ -201,8 +203,9 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                     if (!dictKey.startsWith(inputKey)) break
                     if (dictKey.length > inputKey.length && dictKey !in checkedKeys) {
                         val (canonical, baseFreq) = canonicalByKey[dictKey] ?: continue
-                        candidates[canonical] = SuggestionCandidate(
-                            text = canonical,
+                        val adjusted = KeyboardLayouts.preserveCase(input, canonical)
+                        candidates[adjusted] = SuggestionCandidate(
+                            text = adjusted,
                             distance = 0,
                             score = PersonalLexiconScorer.score(
                                 baseFreq = baseFreq,
@@ -211,7 +214,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                                 personalUnigramCount = personalUnigrams[canonical] ?: 0,
                                 bigramCount = bigramHints[canonical] ?: 0,
                                 isPrefix = true
-                            ),
+                            ) + languageBonus(canonical, preferredLanguage),
                             isCorrection = false
                         )
                         added++
@@ -228,12 +231,19 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
     fun bestAutoCorrection(
         rawInput: String,
         personalUnigrams: Map<String, Int> = emptyMap(),
-        bigramHints: Map<String, Int> = emptyMap()
+        bigramHints: Map<String, Int> = emptyMap(),
+        preferredLanguage: KeyboardLanguage? = null
     ): String? {
         val input = rawInput.trim()
         if (input.length < 2) return null
         val inputKey = ArabicNormalizer.normalizeKey(input)
-        val results = suggest(input, limit = 2, personalUnigrams = personalUnigrams, bigramHints = bigramHints)
+        val results = suggest(
+            input,
+            limit = 2,
+            personalUnigrams = personalUnigrams,
+            bigramHints = bigramHints,
+            preferredLanguage = preferredLanguage
+        )
         val top = results.firstOrNull() ?: return null
         if (!top.isCorrection || top.text == input) return null
         val topKey = ArabicNormalizer.normalizeKey(top.text)
@@ -247,6 +257,16 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         return null
     }
 
+    private fun languageBonus(word: String, preferred: KeyboardLanguage?): Double {
+        if (preferred == null) return 0.0
+        val arabic = isArabicWord(word)
+        return when {
+            preferred == KeyboardLanguage.AR && arabic -> 18.0
+            preferred == KeyboardLanguage.EN && !arabic -> 18.0
+            else -> -12.0
+        }
+    }
+
     private fun addCandidateLocked(
         candidates: MutableMap<String, SuggestionCandidate>,
         dictKey: String,
@@ -256,8 +276,10 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         input: String,
         personalUnigrams: Map<String, Int>,
         bigramHints: Map<String, Int>,
-        isPrefix: Boolean
+        isPrefix: Boolean,
+        preferredLanguage: KeyboardLanguage?
     ) {
+        val adjusted = KeyboardLayouts.preserveCase(input, canonical)
         val score = PersonalLexiconScorer.score(
             baseFreq = baseFreq,
             distance = distance,
@@ -265,14 +287,14 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
             personalUnigramCount = personalUnigrams[canonical] ?: 0,
             bigramCount = bigramHints[canonical] ?: 0,
             isPrefix = isPrefix
-        )
-        val prev = candidates[canonical]
+        ) + languageBonus(canonical, preferredLanguage)
+        val prev = candidates[adjusted]
         if (prev == null || score > prev.score) {
-            candidates[canonical] = SuggestionCandidate(
-                text = canonical,
+            candidates[adjusted] = SuggestionCandidate(
+                text = adjusted,
                 distance = distance,
                 score = score,
-                isCorrection = canonical != input
+                isCorrection = adjusted != input
             )
         }
     }

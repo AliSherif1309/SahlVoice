@@ -266,4 +266,27 @@
     <string name="restore_deleted">استعادة: %1$s</string>
     <string name="incognito_active">وضع خاص — تم إيقاف التعلم والسجل</string>
     <string name="offline_listening">جارٍ الاستماع دون إنترنت…</string>
+    <string name="panel_text_edit">المؤشر والتعديل</string>
+    <string name="text_edit_select">تحديد</string>
+    <string name="text_edit_select_all">الكل</string>
+    <string name="text_edit_cut">قص</string>
+    <string name="text_edit_copy">نسخ</string>
+    <string name="text_edit_paste">لصق</string>
+    <string name="text_edit_undo">تراجع</string>
+    <string name="text_edit_redo">إعادة</string>
+    <string name="kb_return_letters">أبج</string>
+    <string name="kb_paste_chip">لصق: %1$s</string>
+    <string name="kb_revert_autocorrect">إبقاء «%1$s»</string>
+    <string name="swipe_typing">الكتابة بالسحب</string>
+    <string name="swipe_typing_desc">اسحب إصبعك فوق الحروف لكتابة الكلمات العربية والإنجليزية دون إنترنت</string>
+    <string name="auto_capitalize">الأحرف الكبيرة تلقائيًا</string>
+    <string name="auto_capitalize_desc">تكبير الحرف الأول من الجمل الإنجليزية تلقائيًا</string>
+    <string name="show_number_row">صف الأرقام</string>
+    <string name="show_number_row_desc">إظهار صف مخصص للأرقام أعلى الحروف</string>
+    <string name="key_preview_popup">معاينة الحرف عند اللمس</string>
+    <string name="key_preview_popup_desc">إظهار فقاعة مكبّرة فوق المفتاح عند الضغط</string>
+    <string name="haptic_feedback">اهتزاز المفاتيح</string>
+    <string name="haptic_feedback_desc">اهتزاز خفيف عند لمس المفاتيح</string>
+    <string name="keypress_sound">صوت المفاتيح</string>
+    <string name="keypress_sound_desc">تشغيل صوت نقر خفيف أثناء الكتابة</string>
 </resources>

@@ -380,6 +380,26 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 4) }
             )
             box.addView(SahlUi.divider(this))
+            val (swipeRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.swipe_typing),
+                getString(R.string.swipe_typing_desc),
+                prefs.swipeTyping
+            ) {
+                prefs.swipeTyping = it
+            }
+            box.addView(swipeRow)
+            box.addView(SahlUi.divider(this))
+            val (autoCapRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.auto_capitalize),
+                getString(R.string.auto_capitalize_desc),
+                prefs.autoCapitalize
+            ) {
+                prefs.autoCapitalize = it
+            }
+            box.addView(autoCapRow)
+            box.addView(SahlUi.divider(this))
             val (autoCorrectRow, _) = SahlUi.switchRow(
                 this,
                 getString(R.string.auto_correct_space),
@@ -400,6 +420,16 @@ class MainActivity : Activity() {
             }
             box.addView(doubleSpaceRow)
             box.addView(SahlUi.divider(this))
+            val (numberRowToggle, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.show_number_row),
+                getString(R.string.show_number_row_desc),
+                prefs.showNumberRow
+            ) {
+                prefs.showNumberRow = it
+            }
+            box.addView(numberRowToggle)
+            box.addView(SahlUi.divider(this))
             val (arabicDigitsRow, _) = SahlUi.switchRow(
                 this,
                 getString(R.string.arabic_indic_digits),
@@ -409,6 +439,36 @@ class MainActivity : Activity() {
                 prefs.arabicIndicDigits = it
             }
             box.addView(arabicDigitsRow)
+            box.addView(SahlUi.divider(this))
+            val (keyPreviewRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.key_preview_popup),
+                getString(R.string.key_preview_popup_desc),
+                prefs.keyPreviewPopup
+            ) {
+                prefs.keyPreviewPopup = it
+            }
+            box.addView(keyPreviewRow)
+            box.addView(SahlUi.divider(this))
+            val (hapticRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.haptic_feedback),
+                getString(R.string.haptic_feedback_desc),
+                prefs.hapticFeedback
+            ) {
+                prefs.hapticFeedback = it
+            }
+            box.addView(hapticRow)
+            box.addView(SahlUi.divider(this))
+            val (soundRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.keypress_sound),
+                getString(R.string.keypress_sound_desc),
+                prefs.keypressSound
+            ) {
+                prefs.keypressSound = it
+            }
+            box.addView(soundRow)
             box.addView(SahlUi.divider(this))
             val (quickPhrasesRow, _) = SahlUi.switchRow(
                 this,
