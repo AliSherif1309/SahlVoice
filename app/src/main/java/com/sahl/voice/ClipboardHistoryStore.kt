@@ -10,8 +10,28 @@ internal data class ClipboardItem(
 
 internal object ClipboardHistoryStore {
     const val MAX_ITEMS = 20
+    const val UNPINNED_TTL_MS = 60 * 60 * 1000L // 1 hour
     private const val RECORD_SEP = "\n"
     private const val FIELD_SEP = "\t"
+    private val OTP_ONLY_REGEX = Regex("^\\d{4,8}$")
+    private val OTP_HINT_REGEX = Regex(
+        "(?:otp|verification|passcode|security\\s+code|one[- ]time|رمز\\s+التحقق|كود\\s+التحقق|كلمة\\s+المرور\\s+المؤقتة)",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun looksSensitiveOtp(text: String): Boolean {
+        val trimmed = text.trim()
+        if (OTP_ONLY_REGEX.matches(trimmed)) return true
+        return trimmed.length <= 80 && OTP_HINT_REGEX.containsMatchIn(trimmed) && Regex("\\d{4,8}").containsMatchIn(trimmed)
+    }
+
+    fun pruneExpired(
+        current: List<ClipboardItem>,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = UNPINNED_TTL_MS
+    ): List<ClipboardItem> = current.filter { item ->
+        item.pinned || item.timestampMs <= 0L || (nowMs - item.timestampMs) <= ttlMs
+    }
 
     fun add(
         current: List<ClipboardItem>,
@@ -22,9 +42,10 @@ internal object ClipboardHistoryStore {
     ): List<ClipboardItem> {
         if (isSensitive) return current
         val text = rawText?.trim().orEmpty()
-        if (text.isEmpty()) return current
-        val existingPinned = current.find { it.text == text }?.pinned ?: false
-        val withoutDup = current.filterNot { it.text == text }
+        if (text.isEmpty() || looksSensitiveOtp(text)) return current
+        val fresh = pruneExpired(current, nowMs = timestampMs)
+        val existingPinned = fresh.find { it.text == text }?.pinned ?: false
+        val withoutDup = fresh.filterNot { it.text == text }
         val updated = listOf(ClipboardItem(text, pinned = existingPinned, timestampMs = timestampMs)) + withoutDup
         return sortAndCap(updated, maxItems)
     }

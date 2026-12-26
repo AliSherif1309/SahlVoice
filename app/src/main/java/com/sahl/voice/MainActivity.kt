@@ -130,15 +130,62 @@ class MainActivity : Activity() {
         }
         page.addView(result)
 
+        val studioTab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val enginesTab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val keyboardTab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        fun showTab(index: Int) {
+            studioTab.visibility = if (index == 0) View.VISIBLE else View.GONE
+            enginesTab.visibility = if (index == 1) View.VISIBLE else View.GONE
+            keyboardTab.visibility = if (index == 2) View.VISIBLE else View.GONE
+        }
+        val tabBar = SahlUi.segmentedControl(
+            this,
+            listOf(getString(R.string.tab_studio), getString(R.string.tab_engines), getString(R.string.tab_keyboard)),
+            0,
+            ::showTab
+        )
+        page.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
+        page.addView(studioTab, LinearLayout.LayoutParams(-1, -2))
+        page.addView(enginesTab, LinearLayout.LayoutParams(-1, -2))
+        page.addView(keyboardTab, LinearLayout.LayoutParams(-1, -2))
+
+        fun cardIn(target: LinearLayout, id: Int, content: (LinearLayout) -> Unit) {
+            val card = SahlUi.column(this).apply {
+                background = cardBackground()
+                val pad = SahlUi.dp(this@MainActivity, 16)
+                setPadding(pad, SahlUi.dp(this@MainActivity, 14), pad, SahlUi.dp(this@MainActivity, 14))
+            }
+            card.addView(SahlUi.sectionLabel(this, getString(id)))
+            content(card)
+            target.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
+        }
+
         val myVoiceCard = SahlUi.column(this).apply {
             background = cardBackground()
             val pad = SahlUi.dp(this@MainActivity, 16)
             setPadding(pad, SahlUi.dp(this@MainActivity, 14), pad, SahlUi.dp(this@MainActivity, 14))
         }
         myVoiceCard(myVoiceCard)
-        page.addView(myVoiceCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
+        studioTab.addView(myVoiceCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
 
-        card(R.string.setup) { box ->
+        cardIn(studioTab, R.string.sandbox_title) { box ->
+            val sandbox = EditText(this).apply {
+                hint = getString(R.string.sandbox_hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                minLines = 3
+                maxLines = 6
+                gravity = Gravity.TOP or Gravity.START
+                setTextColor(SahlUi.ink(this@MainActivity))
+                setHintTextColor(SahlUi.mutedInk(this@MainActivity))
+                background = SahlUi.subShape(this@MainActivity, 12)
+                val pad = SahlUi.dp(this@MainActivity, 12)
+                setPadding(pad, pad, pad, pad)
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            }
+            box.addView(sandbox, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        cardIn(studioTab, R.string.setup) { box ->
             val gap = SahlUi.dp(this, 8)
             microphone = SahlUi.button(this, "") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10) }
             enabled = SahlUi.button(this, "") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -147,8 +194,8 @@ class MainActivity : Activity() {
             box.addView(enabled, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
             box.addView(active, LinearLayout.LayoutParams(-1, -2))
         }
-        card(R.string.updates, ::updatesCard)
-        card(R.string.api_configuration) { box ->
+        cardIn(keyboardTab, R.string.updates, ::updatesCard)
+        cardIn(enginesTab, R.string.api_configuration) { box ->
             keyStatus = SahlUi.text(this, ""); box.addView(keyStatus)
             val input = keyInput(R.string.api_key)
             box.addView(input)
@@ -247,10 +294,10 @@ class MainActivity : Activity() {
                 }
             }; box.addView(test)
         }
-        card(R.string.gemini_usage, ::geminiUsageCard)
-        card(R.string.groq_configuration, ::groqSettings)
-        card(R.string.custom_glossary, ::glossarySettings)
-        card(R.string.preferences) { box ->
+        cardIn(studioTab, R.string.gemini_usage, ::geminiUsageCard)
+        cardIn(enginesTab, R.string.groq_configuration, ::groqSettings)
+        cardIn(enginesTab, R.string.custom_glossary, ::glossarySettings)
+        cardIn(enginesTab, R.string.preferences) { box ->
             val gap = SahlUi.dp(this, 8)
             box.addView(SahlUi.text(this, getString(R.string.default_mode), 14f))
             box.addView(
@@ -269,6 +316,26 @@ class MainActivity : Activity() {
             }
             box.addView(liveRow)
             box.addView(SahlUi.divider(this))
+            val (perAppRow, _) = SahlUi.switchRow(this, getString(R.string.per_app_auto_mode), getString(R.string.per_app_auto_mode_desc), prefs.perAppAutoMode) {
+                prefs.perAppAutoMode = it
+            }
+            box.addView(perAppRow)
+            box.addView(SahlUi.divider(this))
+            val (deepPolishRow, _) = SahlUi.switchRow(this, getString(R.string.deep_polish_arabic_chat), getString(R.string.deep_polish_arabic_chat_desc), prefs.deepPolishArabicChat) {
+                prefs.deepPolishArabicChat = it
+            }
+            box.addView(deepPolishRow)
+            box.addView(SahlUi.divider(this))
+            val (offlineRow, _) = SahlUi.switchRow(this, getString(R.string.offline_fallback), getString(R.string.offline_fallback_desc), prefs.offlineFallback) {
+                prefs.offlineFallback = it
+            }
+            box.addView(offlineRow)
+            box.addView(SahlUi.divider(this))
+            val (voiceCmdRow, _) = SahlUi.switchRow(this, getString(R.string.voice_commands), getString(R.string.voice_commands_desc), prefs.voiceCommands) {
+                prefs.voiceCommands = it
+            }
+            box.addView(voiceCmdRow)
+            box.addView(SahlUi.divider(this))
             val (autoStopRow, _) = SahlUi.switchRow(this, getString(R.string.auto_stop_silence), getString(R.string.auto_stop_silence_desc), prefs.autoStopOnSilence) {
                 prefs.autoStopOnSilence = it
             }
@@ -279,6 +346,27 @@ class MainActivity : Activity() {
             }
             box.addView(autoInsertRow)
             box.addView(SahlUi.divider(this))
+            val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
+                prefs.smartTranscription = it
+            }
+            box.addView(smartRow)
+            box.addView(SahlUi.divider(this))
+            val (naturalChatRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.natural_chat_style),
+                getString(R.string.natural_chat_style_desc),
+                prefs.naturalChatStyle
+            ) {
+                prefs.naturalChatStyle = it
+            }
+            box.addView(naturalChatRow)
+            box.addView(SahlUi.divider(this))
+            val (voiceEditRow, _) = SahlUi.switchRow(this, getString(R.string.voice_editing), getString(R.string.voice_editing_desc), prefs.voiceEditing) {
+                prefs.voiceEditing = it
+            }
+            box.addView(voiceEditRow)
+        }
+        cardIn(keyboardTab, R.string.tab_keyboard) { box ->
             box.addView(SahlUi.text(this, getString(R.string.default_start_panel), 14f))
             val startPanels = DefaultStartPanel.entries
             box.addView(
@@ -301,6 +389,61 @@ class MainActivity : Activity() {
                 prefs.autoCorrectOnSpace = it
             }
             box.addView(autoCorrectRow)
+            box.addView(SahlUi.divider(this))
+            val (doubleSpaceRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.double_space_period),
+                getString(R.string.double_space_period_desc),
+                prefs.doubleSpacePeriod
+            ) {
+                prefs.doubleSpacePeriod = it
+            }
+            box.addView(doubleSpaceRow)
+            box.addView(SahlUi.divider(this))
+            val (arabicDigitsRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.arabic_indic_digits),
+                getString(R.string.arabic_indic_digits_desc),
+                prefs.arabicIndicDigits
+            ) {
+                prefs.arabicIndicDigits = it
+            }
+            box.addView(arabicDigitsRow)
+            box.addView(SahlUi.divider(this))
+            val (quickPhrasesRow, _) = SahlUi.switchRow(
+                this,
+                getString(R.string.quick_goodness_phrases),
+                getString(R.string.quick_goodness_phrases_desc),
+                prefs.quickGoodnessPhrases
+            ) {
+                prefs.quickGoodnessPhrases = it
+            }
+            box.addView(quickPhrasesRow)
+            box.addView(SahlUi.divider(this))
+            box.addView(SahlUi.text(this, getString(R.string.keyboard_height), 14f))
+            val heights = KeyboardHeight.entries
+            box.addView(
+                SahlUi.segmentedControl(
+                    this,
+                    listOf(getString(R.string.kb_height_compact), getString(R.string.kb_height_normal), getString(R.string.kb_height_tall)),
+                    heights.indexOf(prefs.keyboardHeight).coerceAtLeast(1)
+                ) { idx ->
+                    prefs.keyboardHeight = heights[idx]
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 6) }
+            )
+            box.addView(SahlUi.text(this, getString(R.string.one_handed_mode), 14f))
+            val oneHanded = OneHandedMode.entries
+            box.addView(
+                SahlUi.segmentedControl(
+                    this,
+                    listOf(getString(R.string.one_handed_off), getString(R.string.one_handed_left), getString(R.string.one_handed_right)),
+                    oneHanded.indexOf(prefs.oneHandedMode).coerceAtLeast(0)
+                ) { idx ->
+                    prefs.oneHandedMode = oneHanded[idx]
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 6) }
+            )
             box.addView(SahlUi.divider(this))
             val clearLexiconConfirm = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -331,36 +474,6 @@ class MainActivity : Activity() {
             box.addView(clearLexiconStatus, LinearLayout.LayoutParams(-1, -2))
             box.addView(clearLexiconConfirm, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 4) })
             box.addView(SahlUi.divider(this))
-            val (smartRow, _) = SahlUi.switchRow(this, getString(R.string.smart_transcription), getString(R.string.smart_transcription_desc), prefs.smartTranscription) {
-                prefs.smartTranscription = it
-            }
-            box.addView(smartRow)
-            box.addView(SahlUi.divider(this))
-            val (naturalChatRow, _) = SahlUi.switchRow(
-                this,
-                getString(R.string.natural_chat_style),
-                getString(R.string.natural_chat_style_desc),
-                prefs.naturalChatStyle
-            ) {
-                prefs.naturalChatStyle = it
-            }
-            box.addView(naturalChatRow)
-            box.addView(SahlUi.divider(this))
-            val (quickPhrasesRow, _) = SahlUi.switchRow(
-                this,
-                getString(R.string.quick_goodness_phrases),
-                getString(R.string.quick_goodness_phrases_desc),
-                prefs.quickGoodnessPhrases
-            ) {
-                prefs.quickGoodnessPhrases = it
-            }
-            box.addView(quickPhrasesRow)
-            box.addView(SahlUi.divider(this))
-            val (voiceEditRow, _) = SahlUi.switchRow(this, getString(R.string.voice_editing), getString(R.string.voice_editing_desc), prefs.voiceEditing) {
-                prefs.voiceEditing = it
-            }
-            box.addView(voiceEditRow)
-            box.addView(SahlUi.divider(this))
             box.addView(SahlUi.text(this, getString(R.string.language), 14f))
             val tags = listOf("system", "en", "ar")
             box.addView(
@@ -373,7 +486,32 @@ class MainActivity : Activity() {
                 }
             )
         }
-        card(R.string.recent_dictations) { box ->
+        cardIn(keyboardTab, R.string.custom_quick_phrases_title) { box ->
+            val arInput = EditText(this).apply {
+                hint = getString(R.string.custom_quick_phrases_hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                minLines = 3
+                setText(prefs.customQuickPhrasesAr)
+                setTextColor(SahlUi.ink(this@MainActivity))
+            }
+            box.addView(SahlUi.text(this, getString(R.string.arabic), 13f))
+            box.addView(arInput)
+            val enInput = EditText(this).apply {
+                hint = getString(R.string.custom_quick_phrases_hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                minLines = 2
+                setText(prefs.customQuickPhrasesEn)
+                setTextColor(SahlUi.ink(this@MainActivity))
+            }
+            box.addView(SahlUi.text(this, getString(R.string.english), 13f))
+            box.addView(enInput)
+            box.addView(SahlUi.button(this, getString(R.string.save)) {
+                prefs.customQuickPhrasesAr = arInput.text.toString().trim()
+                prefs.customQuickPhrasesEn = enInput.text.toString().trim()
+                show(R.string.custom_quick_phrases_saved)
+            })
+        }
+        cardIn(studioTab, R.string.recent_dictations) { box ->
             val (saveRow, _) = SahlUi.switchRow(this, getString(R.string.save_history), getString(R.string.save_history_desc), prefs.saveHistory) {
                 prefs.saveHistory = it
             }
@@ -384,10 +522,10 @@ class MainActivity : Activity() {
             clearHistory.visibility = View.GONE
             box.addView(clearHistory)
         }
-        page.addView(SahlUi.text(this, getString(R.string.privacy), 13f).apply {
+        keyboardTab.addView(SahlUi.text(this, getString(R.string.privacy), 13f).apply {
             setTextColor(SahlUi.mutedInk(this@MainActivity))
         })
-        card(R.string.union_title, ::unionCard)
+        cardIn(studioTab, R.string.union_title, ::unionCard)
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         setContentView(scroll)
         SahlUi.applySystemBarAppearance(this)

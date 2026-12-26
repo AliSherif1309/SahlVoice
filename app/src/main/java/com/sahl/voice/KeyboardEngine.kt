@@ -8,6 +8,18 @@ internal enum class ShiftState {
     CAPS_LOCK
 }
 
+internal enum class KeyboardHeight(val scale: Float) {
+    COMPACT(0.9f),
+    NORMAL(1.0f),
+    TALL(1.16f)
+}
+
+internal enum class OneHandedMode {
+    OFF,
+    LEFT,
+    RIGHT
+}
+
 internal enum class EnterAction {
     NEWLINE,
     SEND,
@@ -36,6 +48,38 @@ internal object ShiftStateMachine {
 
 internal object KeyboardLayouts {
     val NUMBER_ROW: List<String> = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+    val ARABIC_INDIC_NUMBER_ROW: List<String> = listOf("١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "٠")
+
+    val SYMBOLS_PAGE_1: List<List<String>> = listOf(
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+        listOf("+", "-", "/", ":", ".", ",", "،"),
+        listOf("?", "؟", "@", "#", "%", "(", ")"),
+        listOf("=", "*", "&", "!", "\"", "'")
+    )
+
+    val SYMBOLS_PAGE_2: List<List<String>> = listOf(
+        listOf("$", "£", "€", "_", "\\", "|", "~", "^", "`", ";"),
+        listOf("[", "]", "{", "}", "<", ">", "«", "»"),
+        listOf("َ", "ُ", "ِ", "ْ", "ّ", "ً", "ٌ", "ٍ"),
+        listOf("ـ", "…", "•", "°", "©", "®")
+    )
+
+    fun numberRow(language: KeyboardLanguage, useArabicIndic: Boolean): List<String> =
+        if (language == KeyboardLanguage.AR && useArabicIndic) ARABIC_INDIC_NUMBER_ROW else NUMBER_ROW
+
+    fun shouldApplyDoubleSpacePeriod(
+        enabled: Boolean,
+        lastSpaceMs: Long,
+        nowMs: Long,
+        textBeforeCursor: String
+    ): Boolean {
+        if (!enabled) return false
+        if (nowMs - lastSpaceMs !in 1..500L) return false
+        if (textBeforeCursor.length < 2) return false
+        if (!textBeforeCursor.endsWith(" ")) return false
+        val prev = textBeforeCursor[textBeforeCursor.length - 2]
+        return prev.isLetterOrDigit() || prev in ")\"'"
+    }
 
     val ARABIC_ROWS: List<List<String>> = listOf(
         listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "د"),

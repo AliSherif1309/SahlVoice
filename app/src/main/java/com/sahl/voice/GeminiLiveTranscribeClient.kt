@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.URI
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 enum class DictationLanguage(val label: Int, val codes: List<String>) {
@@ -32,6 +33,7 @@ internal class GeminiLiveTranscribeClient(
     ) {
         private val lock = Object()
         private val pendingAudio = ArrayDeque<ByteArray>()
+        private val writeQueue = LinkedBlockingQueue<String>(MAX_QUEUED_WRITES)
         private val finishLatch = CountDownLatch(1)
         private var setupReady = false
         private var closed = false
@@ -46,8 +48,37 @@ internal class GeminiLiveTranscribeClient(
             readLoop()
         }, "SahlVoiceLiveReader").apply { isDaemon = true }
 
+        private val writerThread = Thread({
+            writeLoop()
+        }, "SahlVoiceLiveWriter").apply { isDaemon = true }
+
         internal fun start() {
             readerThread.start()
+            writerThread.start()
+        }
+
+        private fun writeLoop() {
+            try {
+                while (true) {
+                    val payload = writeQueue.take()
+                    if (payload === WRITE_SENTINEL) break
+                    if (synchronized(lock) { closed }) break
+                    socket.sendText(payload)
+                }
+            } catch (_: InterruptedException) {
+                // Closing session.
+            } catch (_: IOException) {
+                fail(VoiceError.NetworkError)
+            }
+        }
+
+        private fun enqueueWrite(message: String) {
+            if (synchronized(lock) { closed }) return
+            if (!writeQueue.offer(message)) {
+                // Drop oldest queued audio frame if network stalls rather than blocking AudioRecord.
+                writeQueue.poll()
+                writeQueue.offer(message)
+            }
         }
 
         fun sendAudio(pcm16kMono: ByteArray) {
@@ -65,7 +96,7 @@ internal class GeminiLiveTranscribeClient(
                 sendNow = true
             }
             if (sendNow) {
-                sendChunkSafely(chunk)
+                enqueueWrite(audioChunkMessage(chunk))
             }
         }
 
@@ -83,12 +114,7 @@ internal class GeminiLiveTranscribeClient(
                 shouldSendEnd = setupReady
             }
             if (shouldSendEnd) {
-                runCatching { socket.sendText(endSignalMessage()) }
-                    .onFailure {
-                        synchronized(lock) {
-                            if (sessionError == null) sessionError = VoiceError.NetworkError
-                        }
-                    }
+                enqueueWrite(endSignalMessage())
             }
             val waitMs = if (alreadyHasFinal) 600L else timeoutMs
             finishLatch.await(waitMs, TimeUnit.MILLISECONDS)
@@ -108,16 +134,15 @@ internal class GeminiLiveTranscribeClient(
                 closed = true
                 pendingAudio.clear()
             }
+            writeQueue.clear()
+            writeQueue.offer(WRITE_SENTINEL)
+            writerThread.interrupt()
             socket.closeGracefully()
             finishLatch.countDown()
         }
 
         private fun sendChunkSafely(chunk: ByteArray) {
-            try {
-                socket.sendText(audioChunkMessage(chunk))
-            } catch (_: IOException) {
-                fail(VoiceError.NetworkError)
-            }
+            enqueueWrite(audioChunkMessage(chunk))
         }
 
         private fun readLoop() {
@@ -173,12 +198,11 @@ internal class GeminiLiveTranscribeClient(
                     sendEndAfterFlush = finishing
                 }
                 if (voiceEdit) {
-                    runCatching { socket.sendText(activityStartMessage()) }
-                        .onFailure { fail(VoiceError.NetworkError); return }
+                    enqueueWrite(activityStartMessage())
                 }
                 toFlush.forEach(::sendChunkSafely)
                 if (sendEndAfterFlush) {
-                    runCatching { socket.sendText(endSignalMessage()) }
+                    enqueueWrite(endSignalMessage())
                 }
             }
 
@@ -304,6 +328,8 @@ internal class GeminiLiveTranscribeClient(
         const val LIVE_WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val MAX_BUFFERED_CHUNKS = 60
+        private const val MAX_QUEUED_WRITES = 80
+        private val WRITE_SENTINEL = ""
         const val MAX_SOURCE_TEXT_BYTES = 60_000
 
         fun normalizeSourceText(raw: String?): String? {

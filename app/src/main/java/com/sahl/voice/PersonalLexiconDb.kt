@@ -50,6 +50,12 @@ internal object PersonalLexiconScorer {
 internal class PersonalLexiconDb(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
+    private val bigramCacheLock = Any()
+    private val bigramCache = object : LinkedHashMap<String, Map<String, Int>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<String, Int>>?): Boolean =
+            size > BIGRAM_CACHE_SIZE
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -101,6 +107,7 @@ internal class PersonalLexiconDb(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            clearBigramCache()
         }
     }
 
@@ -125,6 +132,7 @@ internal class PersonalLexiconDb(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            clearBigramCache()
         }
     }
 
@@ -171,7 +179,11 @@ internal class PersonalLexiconDb(context: Context) :
     fun getBigramsFor(prevWord: String?, limit: Int = 8): Map<String, Int> {
         val prevNorm = prevWord?.let { ArabicNormalizer.normalizeKey(it) }.orEmpty()
         if (prevNorm.isEmpty()) return emptyMap()
-        return runCatching {
+        val cacheKey = "$prevNorm|$limit"
+        synchronized(bigramCacheLock) {
+            bigramCache[cacheKey]?.let { return it }
+        }
+        val fetched = runCatching {
             val result = LinkedHashMap<String, Int>()
             readableDatabase.rawQuery(
                 "SELECT next_word, freq FROM bigrams WHERE prev_word = ? ORDER BY freq DESC LIMIT ?",
@@ -183,9 +195,20 @@ internal class PersonalLexiconDb(context: Context) :
             }
             result
         }.getOrDefault(emptyMap())
+        synchronized(bigramCacheLock) {
+            bigramCache[cacheKey] = fetched
+        }
+        return fetched
+    }
+
+    fun clearBigramCache() {
+        synchronized(bigramCacheLock) {
+            bigramCache.clear()
+        }
     }
 
     fun clearAll() {
+        clearBigramCache()
         runCatching {
             val db = writableDatabase
             db.delete("unigrams", null, null)
@@ -196,5 +219,6 @@ internal class PersonalLexiconDb(context: Context) :
     companion object {
         private const val DB_NAME = "personal_lexicon.db"
         private const val DB_VERSION = 1
+        private const val BIGRAM_CACHE_SIZE = 128
     }
 }

@@ -13,6 +13,8 @@ import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -204,7 +206,20 @@ internal class GeminiLiveWebSocket private constructor(
             val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
             val ssl = factory.createSocket(raw, host, port, true) as SSLSocket
             ssl.soTimeout = readTimeoutMs
-            ssl.startHandshake()
+            // Enforce TLS hostname verification (RFC 6125 / HTTPS endpoint identification).
+            val sslParams = ssl.sslParameters
+            sslParams.endpointIdentificationAlgorithm = "HTTPS"
+            ssl.sslParameters = sslParams
+            try {
+                ssl.startHandshake()
+                val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
+                if (!verifier.verify(host, ssl.session)) {
+                    throw SSLHandshakeException("Hostname verification failed for $host")
+                }
+            } catch (error: Throwable) {
+                runCatching { ssl.close() }
+                throw error
+            }
             Streams(ssl.inputStream, ssl.outputStream, ssl)
         }
 

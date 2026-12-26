@@ -17,6 +17,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
@@ -43,6 +44,17 @@ class SahlVoiceImeService : InputMethodService() {
     @Volatile private var cachedUnigrams: Map<String, Int> = emptyMap()
     private var lastAutoCorrection: Pair<String, String>? = null
     private var showAiInKbTopBar = false
+    private var incognito = false
+    private var lastLoadedGlossary: String? = null
+    private var lastUiLocaleTag: String? = null
+    private var lastUiDark: Boolean? = null
+    @Volatile private var suggestionGen = 0
+    private var lastSpaceTapMs = 0L
+    private var symbolsPage = 1
+    private var lastDeletedWord: String? = null
+    private var lastInsertedText: String? = null
+    private var lastRawTranscript: String? = null
+    private val offlineFallback by lazy { OfflineSpeechFallback(this) }
     private var clipboardManager: ClipboardManager? = null
     private var clipboardItems: List<ClipboardItem> = emptyList()
     @Volatile private var unionPrayerContext: UnionPrayerContext = UnionPrayerContext.STANDALONE
@@ -70,6 +82,8 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var statusIcon: ImageView
     private lateinit var status: TextView
     private lateinit var livePreview: TextView
+    private lateinit var voiceEditPreview: TextView
+    private lateinit var postInsertBar: LinearLayout
     private lateinit var myVoicePill: Button
     private lateinit var modelPill: Button
     private lateinit var timer: TextView
@@ -153,6 +167,13 @@ class SahlVoiceImeService : InputMethodService() {
             render(if (activeSelectionForVoiceEdit() != null) R.string.voice_edit_ready else R.string.idle)
         }
     }
+    private val postInsertReset = Runnable {
+        if (::postInsertBar.isInitialized) {
+            postInsertBar.visibility = View.GONE
+        }
+        lastInsertedText = null
+        lastRawTranscript = null
+    }
     private val keyboardHintReset = Runnable {
         if (::keyboardStatusHint.isInitialized) {
             keyboardStatusHint.visibility = View.GONE
@@ -196,9 +217,12 @@ class SahlVoiceImeService : InputMethodService() {
             (it.name.startsWith("dictation-") && it.extension == "m4a") ||
                 (it.name.startsWith("dictation-live-") && it.extension == "wav")
         }?.forEach { it.delete() }
-        clipboardItems = ClipboardHistoryStore.decode(prefs.clipboardHistory)
+        clipboardItems = ClipboardHistoryStore.pruneExpired(ClipboardHistoryStore.decode(prefs.clipboardHistory))
+        prefs.clipboardHistory = ClipboardHistoryStore.encode(clipboardItems)
         clipboardManager = getSystemService(ClipboardManager::class.java)
         runCatching { clipboardManager?.addPrimaryClipChangedListener(clipboardListener) }
+        val initialGlossary = prefs.glossary
+        lastLoadedGlossary = initialGlossary
         lexiconExecutor.submit {
             runCatching {
                 val ar = assets.open("dict_ar.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -208,7 +232,7 @@ class SahlVoiceImeService : InputMethodService() {
                 val en = assets.open("dict_en.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() }
                 symSpell.loadTsv(en)
             }
-            runCatching { symSpell.applyGlossary(prefs.glossary) }
+            runCatching { symSpell.applyGlossary(initialGlossary) }
             cachedUnigrams = lexiconDb.getUnigramsMap()
             handler.post { refreshKeyboardSuggestions() }
         }
@@ -217,6 +241,8 @@ class SahlVoiceImeService : InputMethodService() {
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View {
         ui = SahlUi.localized(this)
+        lastUiLocaleTag = prefs.language + ":" + ui.resources.configuration.locales[0].toLanguageTag()
+        lastUiDark = SahlUi.dark(ui)
         mode = prefs.mode
         val panel = SahlUi.column(ui).apply {
             setBackgroundColor(SahlUi.surface(ui))
@@ -338,6 +364,25 @@ class SahlVoiceImeService : InputMethodService() {
             visibility = View.GONE
         }
         voiceContainer.addView(livePreview)
+        voiceEditPreview = SahlUi.text(ui, "", 12f).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(SahlUi.GOLD_BRIGHT)
+            background = SahlUi.pillShape(0x26D4A359, 0x4DD4A359, SahlUi.dp(ui, 1).coerceAtLeast(1))
+            val hPad = SahlUi.dp(ui, 10)
+            val vPad = SahlUi.dp(ui, 3)
+            setPaddingRelative(hPad, vPad, hPad, vPad)
+            visibility = View.GONE
+        }
+        voiceContainer.addView(voiceEditPreview, LinearLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = SahlUi.dp(ui, 4)
+        })
+        postInsertBar = buildPostInsertBar()
+        voiceContainer.addView(postInsertBar, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = SahlUi.dp(ui, 4)
+        })
         level = EqualizerView(ui).apply {
             contentDescription = getStringFromUi(R.string.amplitude)
         }
@@ -489,8 +534,13 @@ class SahlVoiceImeService : InputMethodService() {
         applyPanelMode()
         // Only bottom/side system insets belong to an IME window, never the status bar.
         panel.setOnApplyWindowInsetsListener { v, insets ->
-            @Suppress("DEPRECATION")
-            v.setPadding(SahlUi.dp(ui,16)+insets.systemWindowInsetLeft,SahlUi.dp(ui,12),SahlUi.dp(ui,16)+insets.systemWindowInsetRight,SahlUi.dp(ui,12)+insets.systemWindowInsetBottom)
+            if (Build.VERSION.SDK_INT >= 30) {
+                val edges = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(SahlUi.dp(ui, 16) + edges.left, SahlUi.dp(ui, 12), SahlUi.dp(ui, 16) + edges.right, SahlUi.dp(ui, 12) + edges.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(SahlUi.dp(ui, 16) + insets.systemWindowInsetLeft, SahlUi.dp(ui, 12), SahlUi.dp(ui, 16) + insets.systemWindowInsetRight, SahlUi.dp(ui, 12) + insets.systemWindowInsetBottom)
+            }
             insets
         }
         render(
@@ -909,6 +959,14 @@ class SahlVoiceImeService : InputMethodService() {
             minimumWidth = SahlUi.dp(ui, 36)
             minimumHeight = SahlUi.dp(ui, 36)
             setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            setOnLongClickListener {
+                if (!recording && !busy && !blocked) {
+                    switchPanel(ImePanelMode.VOICE)
+                    performReadyHaptic()
+                    begin()
+                    true
+                } else false
+            }
         }
         topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 36), SahlUi.dp(ui, 36)).apply {
             marginEnd = SahlUi.dp(ui, 5)
@@ -1247,15 +1305,25 @@ class SahlVoiceImeService : InputMethodService() {
         val rowGap = SahlUi.dp(ui, 5)
         val keyGap = SahlUi.dp(ui, 3)
 
+        val keyHeightDp = (42f * prefs.keyboardHeight.scale).toInt().coerceIn(36, 52)
+        val numHeightDp = (36f * prefs.keyboardHeight.scale).toInt().coerceIn(30, 44)
+        val oneHandPad = when (prefs.oneHandedMode) {
+            OneHandedMode.OFF -> 0 to 0
+            OneHandedMode.LEFT -> 0 to SahlUi.dp(ui, 56)
+            OneHandedMode.RIGHT -> SahlUi.dp(ui, 56) to 0
+        }
+        keyboardRowsHost.setPadding(oneHandPad.first, 0, oneHandPad.second, 0)
+
         val numRow = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        KeyboardLayouts.NUMBER_ROW.forEachIndexed { idx, digit ->
-            val key = createKeyboardKey(digit, textSizeSp = 15f, heightDp = 36)
-            numRow.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 36), 1f).apply {
-                if (idx < KeyboardLayouts.NUMBER_ROW.lastIndex) marginEnd = keyGap
+        val activeNumberRow = KeyboardLayouts.numberRow(keyboardLanguage, prefs.arabicIndicDigits)
+        activeNumberRow.forEachIndexed { idx, digit ->
+            val key = createKeyboardKey(digit, textSizeSp = 15f, heightDp = numHeightDp)
+            numRow.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, numHeightDp), 1f).apply {
+                if (idx < activeNumberRow.lastIndex) marginEnd = keyGap
             })
         }
         keyboardRowsHost.addView(numRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = rowGap })
@@ -1278,11 +1346,11 @@ class SahlVoiceImeService : InputMethodService() {
                     performKeyHaptic()
                     refreshShiftVisuals()
                 }.apply {
-                    minimumHeight = SahlUi.dp(ui, 42)
+                    minimumHeight = SahlUi.dp(ui, keyHeightDp)
                     setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
                 }
                 keyboardShiftBtn = shiftBtn
-                row.addView(shiftBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), 1.45f).apply {
+                row.addView(shiftBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, keyHeightDp), 1.45f).apply {
                     marginEnd = keyGap
                 })
             }
@@ -1292,10 +1360,10 @@ class SahlVoiceImeService : InputMethodService() {
                     baseKey = baseKey,
                     initialLabel = display,
                     textSizeSp = if (keyboardLanguage == KeyboardLanguage.AR) 17f else 16.5f,
-                    heightDp = 42
+                    heightDp = keyHeightDp
                 )
                 keyboardLetterButtons.add(baseKey to key)
-                row.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), 1f).apply {
+                row.addView(key, LinearLayout.LayoutParams(0, SahlUi.dp(ui, keyHeightDp), 1f).apply {
                     if (keyIdx < keys.lastIndex || rowIdx == 2) marginEnd = keyGap
                 })
             }
@@ -1303,19 +1371,42 @@ class SahlVoiceImeService : InputMethodService() {
                 val delBtn = SahlUi.icon(ui, R.drawable.ic_backspace, R.string.backspace) { deleteOnce() }.apply {
                     background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
                     imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.ink(ui))
-                    minimumHeight = SahlUi.dp(ui, 42)
+                    minimumHeight = SahlUi.dp(ui, keyHeightDp)
                     setPadding(SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9), SahlUi.dp(ui, 9))
+                    var downX = 0f
+                    var swipedWord = false
                     setOnTouchListener { view, event ->
                         when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> { deleting = true; handler.postDelayed(deleteRepeat, 400); true }
-                            MotionEvent.ACTION_UP -> { stopDeleting(); view.performClick(); true }
-                            MotionEvent.ACTION_CANCEL -> { stopDeleting(); true }
+                            MotionEvent.ACTION_DOWN -> {
+                                downX = event.x
+                                swipedWord = false
+                                deleting = true
+                                handler.postDelayed(deleteRepeat, 400)
+                                true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (!swipedWord && (downX - event.x) > SahlUi.dpF(ui, 36)) {
+                                    swipedWord = true
+                                    stopDeleting()
+                                    deleteWholeWord()
+                                }
+                                true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                stopDeleting()
+                                if (!swipedWord) view.performClick()
+                                true
+                            }
+                            MotionEvent.ACTION_CANCEL -> {
+                                stopDeleting()
+                                true
+                            }
                             else -> true
                         }
                     }
                 }
                 val delWeight = if (keyboardLanguage == KeyboardLanguage.EN) 1.45f else 1.25f
-                row.addView(delBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 42), delWeight))
+                row.addView(delBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, keyHeightDp), delWeight))
             }
             keyboardRowsHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
                 if (rowIdx < layoutRows.lastIndex) bottomMargin = rowGap
@@ -1436,17 +1527,40 @@ class SahlVoiceImeService : InputMethodService() {
             visibility = View.GONE
             setPadding(0, SahlUi.dp(ui, 2), 0, SahlUi.dp(ui, 6))
         }
-        val rows = listOf(
-            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
-            listOf("+", "-", "/", ":", ".", ",", "،"),
-            listOf("?", "؟", "@", "#", "%", "(", ")"),
-            listOf("=", "*", "&", "!", "\"", "'")
-        )
+        renderNumpadRows(container)
+        return container
+    }
+
+    private fun renderNumpadRows(container: LinearLayout) {
+        container.removeAllViews()
+        val rows = if (symbolsPage == 1) KeyboardLayouts.SYMBOLS_PAGE_1 else KeyboardLayouts.SYMBOLS_PAGE_2
         val gap = SahlUi.dp(ui, 5)
         rows.forEachIndexed { rowIndex, keys ->
             val row = LinearLayout(ui).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+            }
+            if (rowIndex == rows.lastIndex) {
+                val pageToggle = Button(ui).apply {
+                    text = if (symbolsPage == 1) "=\\<" else "123"
+                    isAllCaps = false
+                    textSize = 13f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(SahlUi.GOLD_BRIGHT)
+                    background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+                    backgroundTintList = null
+                    minHeight = SahlUi.dp(ui, 44)
+                    minimumHeight = SahlUi.dp(ui, 44)
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        performKeyHaptic()
+                        symbolsPage = if (symbolsPage == 1) 2 else 1
+                        renderNumpadRows(container)
+                    }
+                }
+                row.addView(pageToggle, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 44), 1.35f).apply { marginEnd = gap })
             }
             keys.forEachIndexed { keyIndex, symbol ->
                 val btn = Button(ui).apply {
@@ -1489,7 +1603,6 @@ class SahlVoiceImeService : InputMethodService() {
                 if (rowIndex < rows.lastIndex) bottomMargin = gap
             })
         }
-        return container
     }
 
     private fun buildEmojiView(): LinearLayout {
@@ -1550,7 +1663,27 @@ class SahlVoiceImeService : InputMethodService() {
         }
         tabBar.addView(tabsScroll, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(ui, 6) })
         tabBar.addView(emojiBackspace, LinearLayout.LayoutParams(SahlUi.dp(ui, 38), SahlUi.dp(ui, 34)))
-        container.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
+        container.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 4) })
+
+        val searchBox = EditText(ui).apply {
+            hint = getStringFromUi(R.string.emoji_search_hint)
+            textSize = 12.5f
+            setSingleLine(true)
+            setTextColor(SahlUi.ink(ui))
+            setHintTextColor(SahlUi.mutedInk(ui))
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+            val padH = SahlUi.dp(ui, 10)
+            val padV = SahlUi.dp(ui, 5)
+            setPadding(padH, padV, padH, padV)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    renderEmojiGrid(s?.toString().orEmpty())
+                }
+            })
+        }
+        container.addView(searchBox, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 32)).apply { bottomMargin = SahlUi.dp(ui, 4) })
 
         val scroll = ScrollView(ui).apply {
             isVerticalScrollBarEnabled = true
@@ -1559,7 +1692,7 @@ class SahlVoiceImeService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
         }
         scroll.addView(emojiGridHost)
-        container.addView(scroll, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 168)))
+        container.addView(scroll, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 136)))
         refreshEmojiTabs()
         renderEmojiGrid()
         return container
@@ -1575,11 +1708,11 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
 
-    private fun renderEmojiGrid() {
+    private fun renderEmojiGrid(searchQuery: String = "") {
         if (!::emojiGridHost.isInitialized) return
         emojiGridHost.removeAllViews()
         val recent = RecentEmojiStore.decode(prefs.recentEmojis)
-        val items = EmojiCatalog.items(emojiCategory, recent)
+        val items = if (searchQuery.isNotBlank()) EmojiCatalog.search(searchQuery) else EmojiCatalog.items(emojiCategory, recent)
         if (items.isEmpty()) {
             val empty = SahlUi.text(ui, getStringFromUi(R.string.emoji_recent_empty), 13f).apply {
                 gravity = Gravity.CENTER
@@ -1633,8 +1766,24 @@ class SahlVoiceImeService : InputMethodService() {
 
     private fun handleSpacePressed() {
         val ic = currentInputConnection ?: return
+        val now = SystemClock.elapsedRealtime()
+        val beforeDouble = ic.getTextBeforeCursor(4, 0)?.toString().orEmpty()
+        if (KeyboardLayouts.shouldApplyDoubleSpacePeriod(prefs.doubleSpacePeriod, lastSpaceTapMs, now, beforeDouble)) {
+            ic.beginBatchEdit()
+            try {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+            } finally {
+                ic.endBatchEdit()
+            }
+            lastSpaceTapMs = 0L
+            lastAutoCorrection = null
+            refreshKeyboardSuggestions()
+            return
+        }
+        lastSpaceTapMs = now
         val (current, prev) = currentWordAndPrev(ic)
-        if (!blocked && current.length >= 2) {
+        if (!blocked && !incognito && current.length >= 2) {
             val bigramHints = lexiconDb.getBigramsFor(prev)
             val correction = if (prefs.autoCorrectOnSpace && symSpell.isLoaded) {
                 symSpell.bestAutoCorrection(current, cachedUnigrams, bigramHints)
@@ -1661,8 +1810,27 @@ class SahlVoiceImeService : InputMethodService() {
         refreshKeyboardSuggestions()
     }
 
+    private fun deleteWholeWord() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(60, 0)?.toString().orEmpty()
+        if (before.isEmpty()) return
+        var end = before.length
+        while (end > 0 && before[end - 1].isWhitespace()) end--
+        var start = end
+        while (start > 0 && !before[start - 1].isWhitespace()) start--
+        val deleteCount = before.length - start
+        if (deleteCount <= 0) return
+        val removed = before.substring(start, end)
+        ic.deleteSurroundingText(deleteCount, 0)
+        if (removed.isNotBlank()) {
+            lastDeletedWord = removed
+            performKeyHaptic()
+            refreshKeyboardSuggestions()
+        }
+    }
+
     private fun learnWordAsync(word: String, prevWord: String?) {
-        if (blocked || word.length < 2) return
+        if (blocked || incognito || word.length < 2) return
         lexiconExecutor.submit {
             lexiconDb.learnWord(word, prevWord)
             cachedUnigrams = lexiconDb.getUnigramsMap()
@@ -1702,44 +1870,70 @@ class SahlVoiceImeService : InputMethodService() {
     private fun refreshKeyboardSuggestions() {
         if (!::kbSuggestionStrip.isInitialized || kbSuggestionChips.isEmpty()) return
         if (showAiInKbTopBar || blocked) return
+        val restored = lastDeletedWord
+        if (!restored.isNullOrBlank()) {
+            val chip0 = kbSuggestionChips[0]
+            chip0.text = ui.getString(R.string.restore_deleted, restored)
+            chip0.tag = restored
+            chip0.isEnabled = true
+            chip0.alpha = 1f
+            chip0.setTextColor(0xFF091E18.toInt())
+            chip0.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            chip0.background = SahlUi.pillShape(0xFFE5BC54.toInt(), 0xFFE5BC54.toInt(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+            lastDeletedWord = null
+            for (i in 1 until kbSuggestionChips.size) {
+                val c = kbSuggestionChips[i]
+                c.text = ""
+                c.tag = null
+                c.isEnabled = false
+                c.alpha = 0.35f
+            }
+            return
+        }
         val ic = currentInputConnection ?: return
         val (current, prev) = currentWordAndPrev(ic)
-        val candidates: List<SuggestionCandidate> = if (current.isNotEmpty()) {
-            val bigrams = lexiconDb.getBigramsFor(prev)
-            if (symSpell.isLoaded) symSpell.suggest(current, limit = 3, personalUnigrams = cachedUnigrams, bigramHints = bigrams) else emptyList()
-        } else {
-            val bigrams = lexiconDb.getBigramsFor(prev)
-            PersonalLexiconScorer.rankNextWords(bigrams, cachedUnigrams, limit = 3)
-                .map { SuggestionCandidate(it, distance = 0, score = 0.0, isCorrection = false) }
-        }
-        kbSuggestionChips.forEachIndexed { idx, chip ->
-            val cand = candidates.getOrNull(idx)
-            if (cand == null) {
-                chip.text = ""
-                chip.tag = null
-                chip.isEnabled = false
-                chip.alpha = 0.35f
-                chip.setTextColor(SahlUi.mutedInk(ui))
-                chip.background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+        val gen = ++suggestionGen
+        lexiconExecutor.submit {
+            val candidates: List<SuggestionCandidate> = if (current.isNotEmpty()) {
+                val bigrams = if (incognito) emptyMap() else lexiconDb.getBigramsFor(prev)
+                if (symSpell.isLoaded) symSpell.suggest(current, limit = 3, personalUnigrams = cachedUnigrams, bigramHints = bigrams) else emptyList()
             } else {
-                chip.text = cand.text
-                chip.tag = cand.text
-                chip.isEnabled = true
-                chip.alpha = 1f
-                val highlight = idx == 0 && cand.isCorrection
-                chip.setTextColor(if (highlight) 0xFF091E18.toInt() else SahlUi.ink(ui))
-                chip.typeface = if (highlight) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-                chip.background = if (highlight) {
-                    SahlUi.pillShape(0xFFE5BC54.toInt(), 0xFFE5BC54.toInt(), SahlUi.dp(ui, 1).coerceAtLeast(1))
-                } else {
-                    SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                val bigrams = if (incognito) emptyMap() else lexiconDb.getBigramsFor(prev)
+                PersonalLexiconScorer.rankNextWords(bigrams, cachedUnigrams, limit = 3)
+                    .map { SuggestionCandidate(it, distance = 0, score = 0.0, isCorrection = false) }
+            }
+            handler.post {
+                if (gen != suggestionGen || !::kbSuggestionStrip.isInitialized || showAiInKbTopBar) return@post
+                kbSuggestionChips.forEachIndexed { idx, chip ->
+                    val cand = candidates.getOrNull(idx)
+                    if (cand == null) {
+                        chip.text = ""
+                        chip.tag = null
+                        chip.isEnabled = false
+                        chip.alpha = 0.35f
+                        chip.setTextColor(SahlUi.mutedInk(ui))
+                        chip.background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                    } else {
+                        chip.text = cand.text
+                        chip.tag = cand.text
+                        chip.isEnabled = true
+                        chip.alpha = 1f
+                        val highlight = idx == 0 && cand.isCorrection
+                        chip.setTextColor(if (highlight) 0xFF091E18.toInt() else SahlUi.ink(ui))
+                        chip.typeface = if (highlight) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                        chip.background = if (highlight) {
+                            SahlUi.pillShape(0xFFE5BC54.toInt(), 0xFFE5BC54.toInt(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                        } else {
+                            SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                        }
+                    }
                 }
             }
         }
     }
 
     private fun captureCurrentPrimaryClip() {
-        if (blocked) return
+        if (blocked || incognito) return
         val cm = clipboardManager ?: return
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
         if (clip.itemCount <= 0) return
@@ -1807,6 +2001,7 @@ class SahlVoiceImeService : InputMethodService() {
 
     private fun renderClipboardList() {
         if (!::clipboardListHost.isInitialized) return
+        clipboardItems = ClipboardHistoryStore.pruneExpired(clipboardItems)
         clipboardListHost.removeAllViews()
         if (clipboardItems.isEmpty()) {
             val empty = SahlUi.text(ui, getStringFromUi(R.string.clipboard_empty), 13f).apply {
@@ -1980,7 +2175,10 @@ class SahlVoiceImeService : InputMethodService() {
         if (::quickPhrasesLangBtn.isInitialized) {
             quickPhrasesLangBtn.text = if (keyboardLanguage == KeyboardLanguage.AR) "EN" else "ع"
         }
-        val items = QuickGoodnessPhrases.phrasesFor(keyboardLanguage, unionPrayerContext)
+        val customList = QuickGoodnessPhrases.parseCustomPhrases(
+            if (keyboardLanguage == KeyboardLanguage.AR) prefs.customQuickPhrasesAr else prefs.customQuickPhrasesEn
+        )
+        val items = QuickGoodnessPhrases.phrasesFor(keyboardLanguage, unionPrayerContext, customList)
         if (::quickPhrasesContextBadge.isInitialized) {
             val topHighlight = items.firstOrNull()?.highlight ?: GoodnessPhraseHighlight.NONE
             when (topHighlight) {
@@ -2114,7 +2312,95 @@ class SahlVoiceImeService : InputMethodService() {
     private fun shouldUseLiveStreaming(): Boolean =
         prefs.liveStreaming &&
             prefs.providerMode != ProviderMode.GROQ_ONLY &&
+            !(prefs.myVoiceOnly && voiceProfile.hasProfile()) &&
             runCatching { prefs.apiKey().isNotBlank() }.getOrDefault(false)
+
+    private fun readSurroundingContext(): String? {
+        if (blocked || incognito) return null
+        val before = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString()
+        return AppContextHelper.cleanSurroundingContext(before, 180)
+    }
+
+    private fun buildPostInsertBar(): LinearLayout {
+        val row = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
+        val gap = SahlUi.dp(ui, 5)
+        fun chip(labelRes: Int, action: () -> Unit): Button = Button(ui).apply {
+            text = getStringFromUi(labelRes)
+            isAllCaps = false
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.GOLD_BRIGHT)
+            background = SahlUi.pillShape(0x22D4A359, 0x55D4A359, SahlUi.dp(ui, 1).coerceAtLeast(1))
+            backgroundTintList = null
+            minHeight = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
+            minWidth = 0
+            minimumWidth = 0
+            setPaddingRelative(SahlUi.dp(ui, 8), 0, SahlUi.dp(ui, 8), 0)
+            setOnClickListener {
+                performKeyHaptic()
+                action()
+            }
+        }
+        val undoBtn = chip(R.string.undo_action) {
+            val inserted = lastInsertedText ?: return@chip
+            val ic = currentInputConnection ?: return@chip
+            val before = ic.getTextBeforeCursor(inserted.length + 2, 0)?.toString().orEmpty()
+            if (before.endsWith(inserted)) {
+                ic.deleteSurroundingText(inserted.length, 0)
+            }
+            hidePostInsertBar()
+        }
+        val rawBtn = chip(R.string.raw_action) {
+            val inserted = lastInsertedText ?: return@chip
+            val raw = lastRawTranscript?.takeIf { it.isNotBlank() && it != inserted } ?: return@chip
+            val ic = currentInputConnection ?: return@chip
+            val before = ic.getTextBeforeCursor(inserted.length + 2, 0)?.toString().orEmpty()
+            if (before.endsWith(inserted)) {
+                ic.beginBatchEdit()
+                try {
+                    ic.deleteSurroundingText(inserted.length, 0)
+                    ic.commitText(raw, 1)
+                } finally {
+                    ic.endBatchEdit()
+                }
+            }
+            hidePostInsertBar()
+        }
+        val formalBtn = chip(R.string.formal) {
+            hidePostInsertBar()
+            runAiQuickAction(AiQuickAction.FIX)
+        }
+        val translateBtn = chip(R.string.action_translate) {
+            hidePostInsertBar()
+            runAiQuickAction(AiQuickAction.TRANSLATE)
+        }
+        row.addView(undoBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 30), 1f).apply { marginEnd = gap })
+        row.addView(rawBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 30), 1f).apply { marginEnd = gap })
+        row.addView(formalBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 30), 1f).apply { marginEnd = gap })
+        row.addView(translateBtn, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 30), 1f))
+        return row
+    }
+
+    private fun showPostInsertBar(inserted: String, raw: String?) {
+        if (!::postInsertBar.isInitialized || inserted.isBlank()) return
+        lastInsertedText = inserted
+        lastRawTranscript = raw
+        postInsertBar.visibility = View.VISIBLE
+        handler.removeCallbacks(postInsertReset)
+        handler.postDelayed(postInsertReset, 4_500L)
+    }
+
+    private fun hidePostInsertBar() {
+        handler.removeCallbacks(postInsertReset)
+        if (::postInsertBar.isInitialized) postInsertBar.visibility = View.GONE
+        lastInsertedText = null
+        lastRawTranscript = null
+    }
 
     private fun activeSelectionForVoiceEdit(): String? {
         if (!prefs.voiceEditing) return null
@@ -2380,12 +2666,15 @@ class SahlVoiceImeService : InputMethodService() {
                 if (voiceEditSource != null) {
                     VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
                 } else if (selectedMode == DictationMode.CHAT) {
-                    if (ArabicPostProcessor.shouldPolishLiveChat(selectedMode, rawTranscript, geminiKey.isNotBlank())) {
+                    if (prefs.deepPolishArabicChat &&
+                        ArabicPostProcessor.shouldPolishLiveChat(selectedMode, rawTranscript, geminiKey.isNotBlank())
+                    ) {
                         handler.post {
                             if (token == generation && ::status.isInitialized) {
                                 status.setText(R.string.polishing)
                             }
                         }
+                        val previewBuf = StringBuilder()
                         val polished = runCatching {
                             geminiClient.streamTextTransform(
                                 geminiKey,
@@ -2396,7 +2685,16 @@ class SahlVoiceImeService : InputMethodService() {
                                 usage,
                                 removeFillers = smartCleanup,
                                 naturalChatStyle = naturalChat
-                            ) {}
+                            ) { chunk ->
+                                previewBuf.append(chunk)
+                                val snap = previewBuf.toString()
+                                handler.post {
+                                    if (token == generation && ::livePreview.isInitialized) {
+                                        livePreview.text = snap
+                                        livePreview.visibility = if (snap.isNotBlank()) View.VISIBLE else View.GONE
+                                    }
+                                }
+                            }
                         }.getOrNull()
                         val finalText = polished?.takeIf { it.isNotBlank() }
                             ?.let { AntiReplyGuard.sanitize(rawTranscript, it) }
@@ -2475,6 +2773,7 @@ class SahlVoiceImeService : InputMethodService() {
         val voiceEditSource = editSourceText
         val mimeType = if (file.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
         val audio = try { file.readBytes() } catch (_: Exception) { render(R.string.record_error); return }
+        val surroundingContext = readSurroundingContext()
         awaitingSend = false; busy = true; dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
         render(if (voiceEditSource != null) R.string.editing_voice else R.string.polishing)
         job = executor.submit {
@@ -2500,7 +2799,8 @@ class SahlVoiceImeService : InputMethodService() {
                             geminiKey, geminiModel, mode, bytes, glossary, usage,
                             mimeType = mimeType, removeFillers = smartCleanup,
                             referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                            dictationLanguage = dictationLang, naturalChatStyle = naturalChat
+                            dictationLanguage = dictationLang, naturalChatStyle = naturalChat,
+                            surroundingContext = surroundingContext
                         ) { delta ->
                             commitStreamChunk(token, connection, delta, first = !streamed)
                             streamed = true
@@ -2537,13 +2837,13 @@ class SahlVoiceImeService : InputMethodService() {
     ) {
         if (token != generation || Thread.currentThread().isInterrupted) return
         val historyFailed = response.getOrNull()?.takeIf { it.text.isNotBlank() }?.let { transcript ->
-            if (!blocked) {
+            if (!blocked && !incognito) {
                 lexiconExecutor.submit {
                     lexiconDb.learnText(transcript.text)
                     cachedUnigrams = lexiconDb.getUnigramsMap()
                 }
             }
-            prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
+            !incognito && prefs.saveHistory && runCatching { history.add(transcript, selectedMode) }.isFailure
         } ?: false
         handler.post {
             if (!canInsert(token, connection)) return@post
@@ -2565,15 +2865,24 @@ class SahlVoiceImeService : InputMethodService() {
                 } else {
                     val guarded = AntiReplyGuard.sanitize(rawTranscript, transcript.text)
                     val processed = ArabicPostProcessor.process(guarded)
-                    val finalText = ArabicPostProcessor.sanitizeNaturalChat(
+                    val sanitized = ArabicPostProcessor.sanitizeNaturalChat(
                         processed, selectedMode, naturalChatStyle, rawTranscript
                     )
+                    val cmdResult = AppContextHelper.extractSpokenCommand(sanitized, prefs.voiceCommands && !edited)
+                    val finalText = cmdResult.text
                     val polished = transcript.copy(text = finalText)
                     pendingTranscript = polished
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
                     if (ImeDictationStateMachine.shouldAutoInsert(prefs.autoInsertAfterPolish, dictationState)) {
                         insertTranscript(connection, polished, edited, autoInserted = true)
+                        when (cmdResult.command) {
+                            SpokenCommand.NEWLINE -> connection.commitText("\n", 1)
+                            SpokenCommand.SCRATCH_LAST -> deleteWholeWord()
+                            SpokenCommand.SEND -> handleSmartEnter()
+                            null -> Unit
+                        }
+                        showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
                     } else {
                         if (::livePreview.isInitialized) {
                             livePreview.text = polished.text
@@ -2590,11 +2899,32 @@ class SahlVoiceImeService : InputMethodService() {
                     livePreview.visibility = View.GONE
                 }
                 dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.FAILED)
-                render(when {
-                    streamed -> R.string.partial_transcript
-                    error is StreamCommitError -> R.string.commit_error
-                    else -> SahlUi.error(error)
-                })
+                if (!streamed && error == VoiceError.NetworkError && prefs.offlineFallback && offlineFallback.isAvailable()) {
+                    val langTag = if (prefs.dictationLanguage == DictationLanguage.EN_ONLY) "en-US" else "ar-EG"
+                    render(R.string.offline_listening)
+                    offlineFallback.start(langTag, object : OfflineSpeechFallback.Listener {
+                        override fun onPartial(text: String) {
+                            if (::livePreview.isInitialized) {
+                                livePreview.text = text
+                                livePreview.visibility = View.VISIBLE
+                            }
+                        }
+                        override fun onResult(text: String) {
+                            val ic = currentInputConnection ?: return
+                            insertTranscript(ic, VoiceTranscript(text, VoiceProvider.GEMINI), edited = false, autoInserted = true)
+                            showPostInsertBar(text, null)
+                        }
+                        override fun onError() {
+                            render(R.string.network_error)
+                        }
+                    })
+                } else {
+                    render(when {
+                        streamed -> R.string.partial_transcript
+                        error is StreamCommitError -> R.string.commit_error
+                        else -> SahlUi.error(error)
+                    })
+                }
             })
         }
     }
@@ -2719,17 +3049,40 @@ class SahlVoiceImeService : InputMethodService() {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (!::status.isInitialized || recording || busy || blocked || awaitingSend || cached != null || pendingTranscript != null) return
-        if (activeSelectionForVoiceEdit() != null) {
+        val selectedForEdit = activeSelectionForVoiceEdit()
+        if (selectedForEdit != null) {
             status.setText(R.string.voice_edit_ready)
-        } else if (status.text == getStringFromUi(R.string.voice_edit_ready)) {
-            status.setText(R.string.idle)
+            if (::voiceEditPreview.isInitialized) {
+                voiceEditPreview.text = "“${selectedForEdit.take(48).replace('\n', ' ')}${if (selectedForEdit.length > 48) "…" else ""}”"
+                voiceEditPreview.visibility = View.VISIBLE
+            }
+        } else {
+            if (::voiceEditPreview.isInitialized) voiceEditPreview.visibility = View.GONE
+            if (status.text == getStringFromUi(R.string.voice_edit_ready)) {
+                status.setText(R.string.idle)
+            }
         }
         if (panelMode == ImePanelMode.KEYBOARD) {
             refreshKeyboardSuggestions()
         }
     }
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        super.onStartInput(attribute,restarting); resetSession(); mode = prefs.mode; keyboardLanguage = prefs.keyboardLanguage; shiftState = ShiftState.OFF; panelMode = ImePanelStateMachine.initialPanel(prefs.defaultStartPanel); returnPanel = if (panelMode == ImePanelMode.KEYBOARD) ImePanelMode.KEYBOARD else ImePanelMode.VOICE
+        super.onStartInput(attribute,restarting); resetSession()
+        val defaultMode = prefs.mode
+        mode = if (prefs.perAppAutoMode && attribute != null) {
+            AppContextHelper.suggestMode(attribute.packageName, attribute.inputType, attribute.imeOptions, defaultMode)
+        } else {
+            defaultMode
+        }
+        keyboardLanguage = prefs.keyboardLanguage; shiftState = ShiftState.OFF; panelMode = ImePanelStateMachine.initialPanel(prefs.defaultStartPanel); returnPanel = if (panelMode == ImePanelMode.KEYBOARD) ImePanelMode.KEYBOARD else ImePanelMode.VOICE
+        incognito = AppContextHelper.isIncognito(attribute)
+        val currentGlossary = prefs.glossary
+        if (currentGlossary != lastLoadedGlossary) {
+            lastLoadedGlossary = currentGlossary
+            lexiconExecutor.submit {
+                runCatching { symSpell.replaceGlossary(currentGlossary) }
+            }
+        }
         val type = attribute?.inputType ?: 0
         val variation = type and InputType.TYPE_MASK_VARIATION
         blocked = (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)) ||
@@ -2738,7 +3091,30 @@ class SahlVoiceImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info,restarting)
         refreshUnionPrayerContextAsync()
-        // Rebuild with the latest saved language, theme and default mode.
+        val localized = SahlUi.localized(this)
+        val expectedLocale = prefs.language + ":" + localized.resources.configuration.locales[0].toLanguageTag()
+        val expectedDark = SahlUi.dark(localized)
+        if (inputRoot != null && expectedLocale == lastUiLocaleTag && expectedDark == lastUiDark) {
+            applyPanelMode()
+            updateModes()
+            refreshMyVoicePill()
+            refreshModelPill()
+            if (::keyboardRowsHost.isInitialized) {
+                renderKeyboardRows()
+                refreshKeyboardBottomChrome()
+            }
+            if (panelMode == ImePanelMode.KEYBOARD) refreshKeyboardSuggestions()
+            render(
+                when {
+                    blocked -> R.string.password_blocked
+                    incognito -> R.string.incognito_active
+                    activeSelectionForVoiceEdit() != null -> R.string.voice_edit_ready
+                    else -> R.string.idle
+                }
+            )
+            return
+        }
+        // Rebuild only when locale or theme actually changed.
         setInputView(onCreateInputView())
     }
     override fun onFinishInputView(finishingInput: Boolean) { resetSession(); super.onFinishInputView(finishingInput) }
@@ -2746,6 +3122,7 @@ class SahlVoiceImeService : InputMethodService() {
     override fun onWindowHidden() { resetSession(); super.onWindowHidden() }
     override fun onDestroy() {
         runCatching { clipboardManager?.removePrimaryClipChangedListener(clipboardListener) }
+        offlineFallback.cancel()
         resetSession()
         executor.shutdownNow()
         liveExecutor.shutdownNow()

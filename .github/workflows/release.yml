@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;34.0.0
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -65,9 +65,12 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           APK="SahlVoice-v$VERSION_NAME.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          sha256sum "$APK" > SHA256SUMS.txt
+          SHA256=$(awk '{print $1}' SHA256SUMS.txt)
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release
         if: steps.signed.outputs.apk != ''
         shell: bash
@@ -76,9 +79,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.signed.outputs.tag }}
           RELEASE_APK: ${{ steps.signed.outputs.apk }}
+          RELEASE_SHA256: ${{ steps.signed.outputs.sha256 }}
         run: |
+          NOTES="Sahl Voice $RELEASE_TAG"$'\n\n'"SHA-256: \`$RELEASE_SHA256\`"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG already exists."
           else
-            gh release create "$RELEASE_TAG" "$RELEASE_APK" --target "$GITHUB_SHA" --title "Sahl Voice $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "$RELEASE_APK" SHA256SUMS.txt --target "$GITHUB_SHA" --title "Sahl Voice $RELEASE_TAG" --notes "$NOTES" --generate-notes
           fi

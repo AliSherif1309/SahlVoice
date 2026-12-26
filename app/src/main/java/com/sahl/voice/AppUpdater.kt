@@ -2,6 +2,8 @@ package com.sahl.voice
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import org.json.JSONObject
 import java.io.File
@@ -10,6 +12,7 @@ import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 
 private val semanticVersion = Regex(
     """[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"""
@@ -42,7 +45,12 @@ internal fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean 
 }
 
 internal class AppUpdater(private val context: Context) {
-    data class Release(val tag: String, val apkUrl: String?, val apkSize: Long = 0)
+    data class Release(
+        val tag: String,
+        val apkUrl: String?,
+        val apkSize: Long = 0,
+        val checksumsUrl: String? = null
+    )
 
     fun latestRelease(): Release? = request(RELEASES_URL, "application/vnd.github+json") { response ->
         if (response.responseCode == HttpURLConnection.HTTP_NOT_FOUND) null
@@ -57,6 +65,7 @@ internal class AppUpdater(private val context: Context) {
         if (apk.exists() && !apk.delete()) throw IOException("Cannot remove previous update")
         val partial = File(directory, "pending-${apk.name}")
         try {
+            val digest = MessageDigest.getInstance("SHA-256")
             request(url, "application/octet-stream") { response ->
                 val total = release.apkSize.takeIf { it > 0 } ?: response.contentLengthLong
                 var bytes = 0L
@@ -71,6 +80,7 @@ internal class AppUpdater(private val context: Context) {
                             if (read < 0) break
                             bytes += read
                             if (total > 0 && bytes > total) throw IOException("Unexpected APK size")
+                            digest.update(buffer, 0, read)
                             output.write(buffer, 0, read)
                             if (total > 0) {
                                 val percent = (bytes * 100 / total).toInt()
@@ -84,16 +94,59 @@ internal class AppUpdater(private val context: Context) {
                 }
                 if (bytes == 0L || (total > 0 && bytes != total)) throw IOException("Incomplete APK")
             }
-            @Suppress("DEPRECATION")
-            val archive = context.packageManager.getPackageArchiveInfo(partial.path, 0)
-            @Suppress("DEPRECATION")
-            if (archive?.packageName != context.packageName || archive.versionCode <= BuildConfig.VERSION_CODE) {
-                throw IOException("The APK does not update this app")
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (release.checksumsUrl != null) {
+                val expectedSha256 = runCatching { fetchExpectedSha256(release.checksumsUrl, url) }.getOrNull()
+                if (expectedSha256 != null && !expectedSha256.equals(actualSha256, ignoreCase = true)) {
+                    throw IOException("APK SHA-256 checksum mismatch")
+                }
             }
+            verifyArchive(partial)
             if (!partial.renameTo(apk)) throw IOException("Cannot save update")
         } finally {
             partial.delete()
         }
+    }
+
+    private fun fetchExpectedSha256(checksumsUrl: String, apkUrl: String): String? {
+        val apkFilename = apkUrl.substringAfterLast('/')
+        return request(checksumsUrl, "text/plain") { response ->
+            if (response.responseCode !in 200..299) return@request null
+            val body = response.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            parseSha256FromSums(body, apkFilename)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(apkFile: File) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val archive = pm.getPackageArchiveInfo(apkFile.path, flags)
+            ?: throw IOException("Unable to parse downloaded APK")
+        val archiveVersion = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+        if (archive.packageName != context.packageName || archiveVersion <= BuildConfig.VERSION_CODE.toLong()) {
+            throw IOException("The APK does not update this app")
+        }
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        val installedCerts = extractSignerDigests(installed)
+        val archiveCerts = extractSignerDigests(archive)
+        if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {
+            throw IOException("APK signing certificate does not match installed app")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.let { si ->
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            }
+        } else {
+            info.signatures
+        } ?: return emptySet()
+        return sigs.map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
@@ -145,22 +198,46 @@ internal class AppUpdater(private val context: Context) {
 
         internal fun updateApk(context: Context) = File(context.cacheDir, "updates/$APK_NAME")
 
+        internal fun parseSha256FromSums(sumsText: String, targetFilename: String): String? {
+            for (rawLine in sumsText.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                val parts = line.split(Regex("\\s+"), limit = 2)
+                if (parts.size < 2) continue
+                val hash = parts[0]
+                val file = parts[1].trimStart('*')
+                if (hash.matches(Regex("[0-9a-fA-F]{64}")) &&
+                    (file == targetFilename || file.endsWith("/$targetFilename"))
+                ) {
+                    return hash.lowercase()
+                }
+            }
+            return null
+        }
+
         internal fun parseRelease(json: String): Release {
             val payload = JSONObject(json)
             val tag = payload.getString("tag_name")
             if (!semanticVersion.matches(tag)) throw IOException("Invalid release version")
             val assets = payload.optJSONArray("assets")
+            var apkUrl: String? = null
+            var apkSize = 0L
+            var checksumsUrl: String? = null
             for (index in 0 until (assets?.length() ?: 0)) {
                 val asset = assets?.optJSONObject(index) ?: continue
                 val url = asset.optString("browser_download_url")
+                val name = asset.optString("name")
                 val uri = runCatching { URI(url) }.getOrNull() ?: continue
-                if (uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
-                    url.endsWith(".apk", ignoreCase = true)
-                ) {
-                    return Release(tag, url, asset.optLong("size"))
+                if (uri.scheme == "https" && uri.host != null && uri.userInfo == null) {
+                    if (apkUrl == null && url.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = url
+                        apkSize = asset.optLong("size")
+                    } else if (checksumsUrl == null && name.equals("SHA256SUMS.txt", ignoreCase = true)) {
+                        checksumsUrl = url
+                    }
                 }
             }
-            return Release(tag, null)
+            return Release(tag, apkUrl, apkSize, checksumsUrl)
         }
     }
 }
