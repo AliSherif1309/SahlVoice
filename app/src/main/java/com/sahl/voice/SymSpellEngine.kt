@@ -13,6 +13,8 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
     private val canonicalByKey = HashMap<String, Pair<String, Long>>()
     private val deleteIndex = HashMap<String, MutableList<String>>()
     private val glossaryKeys = HashSet<String>()
+    private var sortedKeys: List<String> = emptyList()
+    private var sortedKeysDirty = false
     private val lock = Any()
 
     @Volatile
@@ -26,6 +28,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
             for ((rawWord, freq) in entries) {
                 addEntryLocked(rawWord, freq.coerceAtLeast(1L), isGlossary = false)
             }
+            sortedKeysDirty = true
             isLoaded = true
         }
     }
@@ -45,16 +48,42 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         loadEntries(parsed)
     }
 
+    fun replaceGlossary(glossary: String) {
+        synchronized(lock) {
+            if (glossaryKeys.isNotEmpty()) {
+                for (key in glossaryKeys) {
+                    canonicalByKey.remove(key)
+                }
+                glossaryKeys.clear()
+                sortedKeysDirty = true
+            }
+            applyGlossaryLocked(glossary)
+        }
+    }
+
     fun applyGlossary(glossary: String) {
+        synchronized(lock) {
+            applyGlossaryLocked(glossary)
+        }
+    }
+
+    private fun applyGlossaryLocked(glossary: String) {
         val terms = GlossaryHints.normalize(glossary)
         if (terms.isEmpty()) return
-        synchronized(lock) {
-            for (term in terms) {
-                term.split(Regex("\\s+")).filter { it.length >= 2 }.forEach { token ->
-                    addEntryLocked(token, GLOSSARY_BASE_FREQ, isGlossary = true)
-                }
+        for (term in terms) {
+            term.split(Regex("\\s+")).filter { it.length >= 2 }.forEach { token ->
+                addEntryLocked(token, GLOSSARY_BASE_FREQ, isGlossary = true)
             }
         }
+        sortedKeysDirty = true
+    }
+
+    private fun ensureSortedKeysLocked(): List<String> {
+        if (sortedKeysDirty) {
+            sortedKeys = canonicalByKey.keys.sorted()
+            sortedKeysDirty = false
+        }
+        return sortedKeys
     }
 
     private fun addEntryLocked(word: String, frequency: Long, isGlossary: Boolean) {
@@ -132,11 +161,46 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                 }
             }
 
-            // Prefix completions when typing at least 2 chars
+            // Arabic proclitic-aware exact match (e.g. "والتاشيره" -> "والتأشيرة", "بالانجليزي" -> "بالإنجليزية")
+            if (canonicalByKey[inputKey] == null && input.length >= 4 && isArabicWord(input)) {
+                for (prefix in ARABIC_PROCLITICS) {
+                    if (inputKey.startsWith(prefix) && inputKey.length - prefix.length >= 2) {
+                        val stemKey = inputKey.substring(prefix.length)
+                        val stemEntry = canonicalByKey[stemKey]
+                        if (stemEntry != null) {
+                            val combined = prefix + stemEntry.first
+                            if (combined != input) {
+                                candidates[combined] = SuggestionCandidate(
+                                    text = combined,
+                                    distance = 0,
+                                    score = PersonalLexiconScorer.score(
+                                        baseFreq = stemEntry.second,
+                                        distance = 0,
+                                        isGlossary = stemKey in glossaryKeys,
+                                        personalUnigramCount = personalUnigrams[combined] ?: 0,
+                                        bigramCount = bigramHints[combined] ?: 0,
+                                        isPrefix = false
+                                    ) - 8.0,
+                                    isCorrection = true
+                                )
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+
+            // O(log N + K) binary search prefix completions when typing at least 2 chars
             if (inputKey.length >= 2) {
-                for ((dictKey, pair) in canonicalByKey) {
-                    if (dictKey.length > inputKey.length && dictKey.startsWith(inputKey) && dictKey !in checkedKeys) {
-                        val (canonical, baseFreq) = pair
+                val keys = ensureSortedKeysLocked()
+                var idx = keys.binarySearch(inputKey)
+                if (idx < 0) idx = -(idx + 1)
+                var added = 0
+                while (idx < keys.size && added < MAX_PREFIX_SCAN) {
+                    val dictKey = keys[idx++]
+                    if (!dictKey.startsWith(inputKey)) break
+                    if (dictKey.length > inputKey.length && dictKey !in checkedKeys) {
+                        val (canonical, baseFreq) = canonicalByKey[dictKey] ?: continue
                         candidates[canonical] = SuggestionCandidate(
                             text = canonical,
                             distance = 0,
@@ -150,6 +214,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
                             ),
                             isCorrection = false
                         )
+                        added++
                     }
                 }
             }
@@ -254,8 +319,13 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         return d[n][m]
     }
 
+    private fun isArabicWord(word: String): Boolean =
+        word.any { it.code in 0x0600..0x06FF }
+
     companion object {
         const val GLOSSARY_BASE_FREQ = 500_000L
         const val MIN_AUTOCORRECT_SCORE = 15.0
+        private const val MAX_PREFIX_SCAN = 24
+        private val ARABIC_PROCLITICS = listOf("وال", "بال", "فال", "كال", "لل", "ال", "و", "ب", "ف", "ل", "ك")
     }
 }

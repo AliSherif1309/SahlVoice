@@ -43,7 +43,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         foregroundOnly: Boolean = false,
         dictationLanguage: DictationLanguage = DictationLanguage.AUTO,
         customSystemInstruction: String? = null,
-        naturalChatStyle: Boolean = false
+        naturalChatStyle: Boolean = false,
+        surroundingContext: String? = null
     ): Request {
         if (key.isBlank()) throw VoiceError.MissingApiKey
         if (key.any { it.code < 33 || it.code > 126 }) throw VoiceError.Unauthorized
@@ -87,6 +88,9 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         if ((audio != null || sourceText != null) && thinkingConfig) {
             generationConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
+        val ctxNote = surroundingContext?.takeIf { it.isNotBlank() && !isVoiceEdit && audio != null }
+            ?.let { " Preceding text before cursor (read-only context, do NOT repeat it; match its tone and punctuation): <context>$it</context>" }
+            .orEmpty()
         val systemText = when {
             !customSystemInstruction.isNullOrBlank() -> customSystemInstruction
             isVoiceEdit -> voiceEditInstruction(
@@ -105,7 +109,7 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 hasVoiceProfile = hasVoiceProfile,
                 dictationLanguage = dictationLanguage,
                 naturalChatStyle = naturalChatStyle
-            )
+            ) + ctxNote
         }
         val body = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
@@ -267,12 +271,15 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         usage: GeminiUsageTracker, mimeType: String, removeFillers: Boolean = true,
         referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
         dictationLanguage: DictationLanguage = DictationLanguage.AUTO,
-        naturalChatStyle: Boolean = false, onChunk: (String) -> Unit
+        naturalChatStyle: Boolean = false,
+        surroundingContext: String? = null,
+        onChunk: (String) -> Unit
     ) = execute(
         key, model, mode, audio, glossary, usage, onChunk,
         mimeType = mimeType, removeFillers = removeFillers,
         referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
-        dictationLanguage = dictationLanguage, naturalChatStyle = naturalChatStyle
+        dictationLanguage = dictationLanguage, naturalChatStyle = naturalChatStyle,
+        surroundingContext = surroundingContext
     )
 
     internal fun streamTextTransform(
@@ -330,7 +337,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         referenceAudio: ByteArray? = null, foregroundOnly: Boolean = false,
         dictationLanguage: DictationLanguage = DictationLanguage.AUTO,
         customSystemInstruction: String? = null,
-        naturalChatStyle: Boolean = false
+        naturalChatStyle: Boolean = false,
+        surroundingContext: String? = null
     ): String {
         val hasPayload = audio != null || sourceText != null
         var thinking = hasPayload && model !in modelsWithoutThinking
@@ -342,7 +350,8 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
                 referenceAudio = referenceAudio, foregroundOnly = foregroundOnly,
                 dictationLanguage = dictationLanguage,
                 customSystemInstruction = customSystemInstruction,
-                naturalChatStyle = naturalChatStyle
+                naturalChatStyle = naturalChatStyle,
+                surroundingContext = surroundingContext
             )
             var connection: HttpURLConnection? = null
             var counted: GeminiUsageTracker.RequestDay? = null

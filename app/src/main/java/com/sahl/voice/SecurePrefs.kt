@@ -142,6 +142,40 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var voiceProfileDurationSec: Int
         get() = prefs.getInt("voice_profile_duration_sec", 0)
         set(value) { prefs.edit().putInt("voice_profile_duration_sec", value).apply() }
+    var perAppAutoMode: Boolean
+        get() = prefs.getBoolean("per_app_auto_mode", true)
+        set(value) { prefs.edit().putBoolean("per_app_auto_mode", value).apply() }
+    var deepPolishArabicChat: Boolean
+        get() = prefs.getBoolean("deep_polish_arabic_chat", true)
+        set(value) { prefs.edit().putBoolean("deep_polish_arabic_chat", value).apply() }
+    var offlineFallback: Boolean
+        get() = prefs.getBoolean("offline_fallback", true)
+        set(value) { prefs.edit().putBoolean("offline_fallback", value).apply() }
+    var voiceCommands: Boolean
+        get() = prefs.getBoolean("voice_commands", true)
+        set(value) { prefs.edit().putBoolean("voice_commands", value).apply() }
+    var doubleSpacePeriod: Boolean
+        get() = prefs.getBoolean("double_space_period", true)
+        set(value) { prefs.edit().putBoolean("double_space_period", value).apply() }
+    var arabicIndicDigits: Boolean
+        get() = prefs.getBoolean("arabic_indic_digits", false)
+        set(value) { prefs.edit().putBoolean("arabic_indic_digits", value).apply() }
+    internal var keyboardHeight: KeyboardHeight
+        get() = runCatching {
+            KeyboardHeight.valueOf(prefs.getString("keyboard_height", KeyboardHeight.NORMAL.name)!!)
+        }.getOrDefault(KeyboardHeight.NORMAL)
+        set(value) { prefs.edit().putString("keyboard_height", value.name).apply() }
+    internal var oneHandedMode: OneHandedMode
+        get() = runCatching {
+            OneHandedMode.valueOf(prefs.getString("one_handed_mode", OneHandedMode.OFF.name)!!)
+        }.getOrDefault(OneHandedMode.OFF)
+        set(value) { prefs.edit().putString("one_handed_mode", value.name).apply() }
+    var customQuickPhrasesAr: String
+        get() = prefs.getString("custom_quick_phrases_ar", "") ?: ""
+        set(value) { prefs.edit().putString("custom_quick_phrases_ar", value).apply() }
+    var customQuickPhrasesEn: String
+        get() = prefs.getString("custom_quick_phrases_en", "") ?: ""
+        set(value) { prefs.edit().putString("custom_quick_phrases_en", value).apply() }
 
     companion object {
         const val HYDROGEN_MODEL = "gemini-4-hydrogen"

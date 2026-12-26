@@ -57,6 +57,60 @@ internal object EmojiCatalog {
         "🇱🇧", "🇲🇦", "🇹🇳", "🇩🇿", "🇮🇶", "🇵🇸", "🇺🇸", "🇬🇧"
     )
 
+    private val keywordIndex: Map<String, List<String>> = mapOf(
+        "😂" to listOf("laugh", "lol", "funny", "ضحك", "مضحك", "ههه"),
+        "🤣" to listOf("rofl", "laugh", "ضحك", "ميت"),
+        "😊" to listOf("smile", "happy", "ابتسامة", "سعيد", "فرح"),
+        "😍" to listOf("love", "heart", "حب", "اعجاب"),
+        "🥰" to listOf("love", "cute", "حب", "لطيف"),
+        "😢" to listOf("sad", "cry", "حزين", "بكاء"),
+        "😭" to listOf("cry", "tears", "بكاء", "دموع"),
+        "🤔" to listOf("think", "hmm", "تفكير", "سؤال"),
+        "👍" to listOf("ok", "good", "yes", "like", "تمام", "موافق", "حلو", "لايك"),
+        "👎" to listOf("bad", "no", "dislike", "لا", "سيء"),
+        "🙏" to listOf("please", "thanks", "pray", "شكرا", "لو سمحت", "دعاء"),
+        "🤲" to listOf("dua", "pray", "دعاء", "يارب", "آمين"),
+        "🤝" to listOf("deal", "handshake", "اتفاق", "سلام"),
+        "👏" to listOf("clap", "bravo", "تصفيق", "برافو", "ممتاز"),
+        "💪" to listOf("strong", "power", "قوة", "عاش", "تمام"),
+        "❤️" to listOf("heart", "love", "قلب", "حب"),
+        "💚" to listOf("green", "heart", "اخضر", "قلب", "سهل"),
+        "🔥" to listOf("fire", "lit", "hot", "نار", "حلو"),
+        "✨" to listOf("sparkle", "star", "نجم", "رائع", "لامع"),
+        "🎉" to listOf("party", "congrats", "مبروك", "احتفال"),
+        "🌹" to listOf("rose", "flower", "ورد", "زهرة"),
+        "☀️" to listOf("sun", "morning", "شمس", "صباح"),
+        "🌙" to listOf("moon", "night", "ramadan", "قمر", "ليل", "رمضان"),
+        "🕊️" to listOf("peace", "سلام", "حمامة"),
+        "✅" to listOf("check", "done", "yes", "تم", "صح", "موافق"),
+        "❌" to listOf("no", "wrong", "cancel", "خطأ", "الغاء", "لا"),
+        "⚠️" to listOf("warning", "alert", "تحذير", "تنبيه"),
+        "❓" to listOf("question", "سؤال", "استفهام"),
+        "🚀" to listOf("rocket", "fast", "launch", "صاروخ", "سريع"),
+        "💡" to listOf("idea", "light", "فكرة"),
+        "📅" to listOf("date", "calendar", "موعد", "تاريخ"),
+        "⏰" to listOf("time", "alarm", "وقت", "ساعة", "منبه"),
+        "💼" to listOf("work", "business", "شغل", "عمل"),
+        "📧" to listOf("email", "mail", "بريد", "ايميل"),
+        "📱" to listOf("phone", "mobile", "موبايل", "تليفون", "هاتف"),
+        "💻" to listOf("laptop", "computer", "لابتوب", "كمبيوتر"),
+        "🇪🇬" to listOf("egypt", "مصر"),
+        "🇸🇦" to listOf("saudi", "السعودية"),
+        "🇦🇪" to listOf("uae", "الامارات"),
+        "🇶🇦" to listOf("qatar", "قطر"),
+        "🇵🇸" to listOf("palestine", "فلسطين")
+    )
+
+    fun search(query: String): List<String> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return smileys.take(24)
+        val matched = LinkedHashSet<String>()
+        for ((emoji, tags) in keywordIndex) {
+            if (tags.any { it.contains(q) }) matched.add(emoji)
+        }
+        return matched.toList()
+    }
+
     fun items(category: EmojiCategory, recent: List<String> = emptyList()): List<String> = when (category) {
         EmojiCategory.RECENT -> recent
         EmojiCategory.SMILEYS -> smileys

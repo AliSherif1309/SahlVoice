@@ -74,13 +74,24 @@ internal object QuickGoodnessPhrases {
         KeyboardLanguage.EN -> ENGLISH_PHRASES
     }
 
+    fun parseCustomPhrases(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(20)
+            .toList()
+    }
+
     fun phrasesFor(
         language: KeyboardLanguage,
-        unionContext: UnionPrayerContext = UnionPrayerContext.STANDALONE
+        unionContext: UnionPrayerContext = UnionPrayerContext.STANDALONE,
+        customPhrases: List<String> = emptyList()
     ): List<GoodnessPhraseItem> {
         val base = catalogFor(language)
-        val result = ArrayList<GoodnessPhraseItem>(base.size)
-        val placed = HashSet<String>(base.size)
+        val result = ArrayList<GoodnessPhraseItem>(base.size + customPhrases.size)
+        val placed = HashSet<String>(base.size + customPhrases.size)
 
         if (unionContext.inPrayerWindow) {
             val prayerPhrase = when (language) {
@@ -95,6 +106,13 @@ internal object QuickGoodnessPhrases {
         if (unionContext.isFriday && language == KeyboardLanguage.AR) {
             if (ARABIC_FRIDAY_PHRASE in base && placed.add(ARABIC_FRIDAY_PHRASE)) {
                 result.add(GoodnessPhraseItem(ARABIC_FRIDAY_PHRASE, GoodnessPhraseHighlight.FRIDAY))
+            }
+        }
+
+        for (custom in customPhrases) {
+            val trimmed = custom.trim()
+            if (trimmed.isNotEmpty() && placed.add(trimmed)) {
+                result.add(GoodnessPhraseItem(trimmed, GoodnessPhraseHighlight.NONE))
             }
         }
 

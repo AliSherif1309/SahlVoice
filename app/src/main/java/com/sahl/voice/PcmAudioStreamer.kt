@@ -2,16 +2,52 @@ package com.sahl.voice
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.SystemClock
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import kotlin.math.sqrt
+
+internal class AdaptiveVad(
+    private val calibrationChunks: Int = 3,
+    private val minSpeechLevel: Int = 12,
+    private val maxSpeechLevel: Int = 48,
+    private val snrMargin: Int = 8
+) {
+    private var samplesSeen = 0
+    private var noiseSum = 0
+    var noiseFloor: Int = 0
+        private set
+    var speechThreshold: Int = minSpeechLevel
+        private set
+
+    fun observe(level: Int): Boolean {
+        if (samplesSeen < calibrationChunks) {
+            noiseSum += level
+            samplesSeen++
+            noiseFloor = noiseSum / samplesSeen
+            speechThreshold = (noiseFloor + snrMargin).coerceIn(minSpeechLevel, maxSpeechLevel)
+        }
+        return level >= speechThreshold
+    }
+
+    fun reset() {
+        samplesSeen = 0
+        noiseSum = 0
+        noiseFloor = 0
+        speechThreshold = minSpeechLevel
+    }
+}
 
 internal class PcmAudioStreamer(private val context: Context) {
     interface Callback {
@@ -19,8 +55,12 @@ internal class PcmAudioStreamer(private val context: Context) {
         fun onAmplitude(level: Int)
         fun onSilenceTimeout()
         fun onCaptureError()
+        fun onSilenceProgress(fraction: Float) {}
     }
 
+    private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
+    private var focusRequest: AudioFocusRequest? = null
+    private var usedCommDevice = false
     private var record: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var echoCanceler: AcousticEchoCanceler? = null
@@ -44,6 +84,7 @@ internal class PcmAudioStreamer(private val context: Context) {
 
         val audioRecord = createAudioRecord(bufferSize, useBeamforming)
         record = audioRecord
+        acquireAudioFocusAndRoute()
         val sessionId = audioRecord.audioSessionId
         if (NoiseSuppressor.isAvailable()) {
             noiseSuppressor = runCatching {
@@ -70,6 +111,7 @@ internal class PcmAudioStreamer(private val context: Context) {
 
         worker = Thread({
             val chunk = ByteArray(CHUNK_BYTES)
+            val vad = AdaptiveVad()
             var heardSpeech = false
             var silenceStartedAt = 0L
             var silenceTriggered = false
@@ -92,16 +134,24 @@ internal class PcmAudioStreamer(private val context: Context) {
                         callback.onPcmChunk(actual)
 
                         if (autoStopSilenceMs > 0) {
-                            if (level >= SPEECH_LEVEL_THRESHOLD) {
+                            val isSpeech = vad.observe(level)
+                            if (isSpeech) {
                                 heardSpeech = true
-                                silenceStartedAt = 0L
+                                if (silenceStartedAt != 0L) {
+                                    silenceStartedAt = 0L
+                                    callback.onSilenceProgress(0f)
+                                }
                             } else if (heardSpeech && !silenceTriggered) {
                                 val now = SystemClock.elapsedRealtime()
                                 if (silenceStartedAt == 0L) {
                                     silenceStartedAt = now
-                                } else if (now - silenceStartedAt >= autoStopSilenceMs) {
-                                    silenceTriggered = true
-                                    callback.onSilenceTimeout()
+                                } else {
+                                    val elapsedSilence = now - silenceStartedAt
+                                    callback.onSilenceProgress((elapsedSilence.toFloat() / autoStopSilenceMs).coerceIn(0f, 1f))
+                                    if (elapsedSilence >= autoStopSilenceMs) {
+                                        silenceTriggered = true
+                                        callback.onSilenceTimeout()
+                                    }
                                 }
                             }
                         }
@@ -160,6 +210,45 @@ internal class PcmAudioStreamer(private val context: Context) {
         noiseSuppressor = null
         runCatching { echoCanceler?.release() }
         echoCanceler = null
+        releaseAudioFocusAndRoute()
+    }
+
+    private fun acquireAudioFocusAndRoute() {
+        val am = audioManager ?: return
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attrs)
+                .build()
+            focusRequest = req
+            am.requestAudioFocus(req)
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                val bt = am.availableCommunicationDevices.firstOrNull { dev ->
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+                if (bt != null && am.setCommunicationDevice(bt)) {
+                    usedCommDevice = true
+                }
+            }
+        }
+    }
+
+    private fun releaseAudioFocusAndRoute() {
+        val am = audioManager ?: return
+        if (usedCommDevice && Build.VERSION.SDK_INT >= 31) {
+            runCatching { am.clearCommunicationDevice() }
+            usedCommDevice = false
+        }
+        focusRequest?.let { req ->
+            runCatching { am.abandonAudioFocusRequest(req) }
+            focusRequest = null
+        }
     }
 
     @SuppressLint("MissingPermission")
