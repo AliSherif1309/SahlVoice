@@ -6,7 +6,8 @@ internal enum class ImePanelMode {
     NUMPAD,
     EMOJI,
     CLIPBOARD,
-    QUICK_PHRASES
+    QUICK_PHRASES,
+    TEXT_EDIT
 }
 
 internal enum class KeyboardLanguage {

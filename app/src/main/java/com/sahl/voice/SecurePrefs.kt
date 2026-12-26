@@ -160,6 +160,24 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var arabicIndicDigits: Boolean
         get() = prefs.getBoolean("arabic_indic_digits", false)
         set(value) { prefs.edit().putBoolean("arabic_indic_digits", value).apply() }
+    var swipeTyping: Boolean
+        get() = prefs.getBoolean("swipe_typing", true)
+        set(value) { prefs.edit().putBoolean("swipe_typing", value).apply() }
+    var autoCapitalize: Boolean
+        get() = prefs.getBoolean("auto_capitalize", true)
+        set(value) { prefs.edit().putBoolean("auto_capitalize", value).apply() }
+    var showNumberRow: Boolean
+        get() = prefs.getBoolean("show_number_row", true)
+        set(value) { prefs.edit().putBoolean("show_number_row", value).apply() }
+    var keyPreviewPopup: Boolean
+        get() = prefs.getBoolean("key_preview_popup", true)
+        set(value) { prefs.edit().putBoolean("key_preview_popup", value).apply() }
+    var hapticFeedback: Boolean
+        get() = prefs.getBoolean("haptic_feedback", true)
+        set(value) { prefs.edit().putBoolean("haptic_feedback", value).apply() }
+    var keypressSound: Boolean
+        get() = prefs.getBoolean("keypress_sound", false)
+        set(value) { prefs.edit().putBoolean("keypress_sound", value).apply() }
     internal var keyboardHeight: KeyboardHeight
         get() = runCatching {
             KeyboardHeight.valueOf(prefs.getString("keyboard_height", KeyboardHeight.NORMAL.name)!!)

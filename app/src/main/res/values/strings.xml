@@ -266,4 +266,27 @@
     <string name="restore_deleted">Restore: %1$s</string>
     <string name="incognito_active">Incognito — learning &amp; history paused</string>
     <string name="offline_listening">Offline listening…</string>
+    <string name="panel_text_edit">Cursor &amp; Edit</string>
+    <string name="text_edit_select">Select</string>
+    <string name="text_edit_select_all">All</string>
+    <string name="text_edit_cut">Cut</string>
+    <string name="text_edit_copy">Copy</string>
+    <string name="text_edit_paste">Paste</string>
+    <string name="text_edit_undo">Undo</string>
+    <string name="text_edit_redo">Redo</string>
+    <string name="kb_return_letters">ABC</string>
+    <string name="kb_paste_chip">Paste: %1$s</string>
+    <string name="kb_revert_autocorrect">Keep “%1$s”</string>
+    <string name="swipe_typing">Glide / Swipe typing</string>
+    <string name="swipe_typing_desc">Slide across letters to type Arabic and English words offline</string>
+    <string name="auto_capitalize">Auto-capitalize</string>
+    <string name="auto_capitalize_desc">Capitalize the first letter of English sentences automatically</string>
+    <string name="show_number_row">Number row</string>
+    <string name="show_number_row_desc">Show a dedicated row of digits above the letters</string>
+    <string name="key_preview_popup">Key pop-up preview</string>
+    <string name="key_preview_popup_desc">Show a floating magnified bubble above pressed keys</string>
+    <string name="haptic_feedback">Keypress vibration</string>
+    <string name="haptic_feedback_desc">Tactile feedback when tapping keys</string>
+    <string name="keypress_sound">Keypress sound</string>
+    <string name="keypress_sound_desc">Play a subtle click sound when typing</string>
 </resources>
