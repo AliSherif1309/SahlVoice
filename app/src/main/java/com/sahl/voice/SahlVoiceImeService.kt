@@ -2848,6 +2848,9 @@ class SahlVoiceImeService : InputMethodService() {
     private fun beginLive(token: Int) {
         val geminiKey = runCatching { prefs.apiKey() }.getOrDefault("")
         val language = prefs.dictationLanguage
+        val preferArabicFirst = keyboardLanguage == KeyboardLanguage.AR ||
+            ui.resources.configuration.locales[0].language == "ar"
+        val liveLanguageCodes = language.effectiveLiveCodes(preferArabicFirst)
         val smart = prefs.smartTranscription
         val glossary = prefs.glossary
         val myVoice = prefs.myVoiceOnly
@@ -2916,6 +2919,7 @@ class SahlVoiceImeService : InputMethodService() {
                     glossary = glossary,
                     usage = usage,
                     sourceText = voiceEditSource,
+                    overrideLanguageCodes = liveLanguageCodes,
                     listener = object : GeminiLiveTranscribeClient.Listener {
                         override fun onTranscriptUpdate(previewText: String) {
                             val display = if (smart && voiceEditSource == null) {
@@ -2965,8 +2969,9 @@ class SahlVoiceImeService : InputMethodService() {
         if (liveActive) {
             liveActive = false
             try {
+                val liveHeardSpeech = pcmStreamer.heardSpeech()
                 cached = pcmStreamer.stop()
-                finishLiveAndSend()
+                finishLiveAndSend(liveHeardSpeech)
             } catch (_: Exception) {
                 closeLiveSession()
                 pcmStreamer.cancel()
@@ -2978,7 +2983,21 @@ class SahlVoiceImeService : InputMethodService() {
         catch (_: Exception) { recorder.cancel(); render(R.string.record_error) }
     }
 
-    private fun finishLiveAndSend() {
+    private fun previewChunkConsumer(token: Int): (String) -> Unit {
+        val previewBuf = StringBuilder()
+        return { chunk ->
+            previewBuf.append(chunk)
+            val snap = previewBuf.toString()
+            handler.post {
+                if (token == generation && ::livePreview.isInitialized) {
+                    livePreview.text = snap
+                    livePreview.visibility = if (snap.isNotBlank()) View.VISIBLE else View.GONE
+                }
+            }
+        }
+    }
+
+    private fun finishLiveAndSend(liveHeardSpeech: Boolean = false) {
         if (busy || blocked) return
         val connection = currentInputConnection ?: run { closeLiveSession(); render(R.string.commit_error); return }
         val file = cached ?: run { closeLiveSession(); return }
@@ -3007,58 +3026,124 @@ class SahlVoiceImeService : InputMethodService() {
         val myVoiceOnly = prefs.myVoiceOnly
         val dictationLang = prefs.dictationLanguage
         val voiceEditSource = editSourceText
+        val surroundingContext = readSurroundingContext()
         awaitingSend = false; busy = true; dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
         render(if (voiceEditSource != null) R.string.editing_voice else R.string.polishing)
 
         job = executor.submit {
-            var streamed = false
+            val streamed = false
             var rawLiveTranscript = ""
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
                 val liveOutcome = runCatching { session.finishAndAwait() }
                 val rawTranscript = liveOutcome.getOrElse { error ->
-                    if (error == VoiceError.EmptyTranscript) throw error
-                    // Fall back to batch Gemini / Groq using the locally saved WAV file.
+                    if (error == VoiceError.EmptyTranscript && !liveHeardSpeech) throw error
+                    // Fall back to batch Gemini / Groq using the locally saved WAV file
+                    // (also rescues short colloquial Arabic words dropped by Live ASR when speech was heard).
                     val audio = file.readBytes()
                     if (voiceEditSource != null) {
                         val edited = geminiClient.streamVoiceEdit(
                             geminiKey, geminiModel, selectedMode, audio, voiceEditSource,
                             glossary, usage, mimeType = "audio/wav",
                             referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                            dictationLanguage = dictationLang
-                        ) { delta ->
-                            commitStreamChunk(token, connection, delta, first = !streamed)
-                            streamed = true
-                        }
+                            dictationLanguage = dictationLang,
+                            onChunk = previewChunkConsumer(token)
+                        )
                         return@runCatching VoiceTranscript(edited, VoiceProvider.GEMINI)
                     }
                     val router = VoiceEngineRouter(
                         gemini = { m, bytes ->
-                            geminiClient.stream(
+                            val raw = geminiClient.stream(
                                 geminiKey, geminiModel, m, bytes, glossary, usage,
                                 mimeType = "audio/wav", removeFillers = smartCleanup,
                                 referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                                dictationLanguage = dictationLang, naturalChatStyle = naturalChat
-                            ) { delta ->
-                                commitStreamChunk(token, connection, delta, first = !streamed)
-                                streamed = true
-                            }
+                                dictationLanguage = dictationLang, naturalChatStyle = naturalChat,
+                                surroundingContext = surroundingContext,
+                                onChunk = previewChunkConsumer(token)
+                            )
+                            cleanTranscript(raw, smartCleanup)
                         },
-                        groq = { m, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary), smartCleanup) }
+                        groq = { m, bytes ->
+                            cleanTranscript(
+                                GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary, dictationLang),
+                                smartCleanup
+                            )
+                        }
                     )
                     return@runCatching router.transcribe(
                         providerMode, prefs.hasGroqKey(), selectedMode, audio,
                         hasGeminiKey = geminiKey.isNotBlank(),
-                        hasCommittedGeminiText = { streamed }
+                        hasCommittedGeminiText = { false }
                     )
                 }
 
                 rawLiveTranscript = rawTranscript
+                val audioBytes = if (file.isFile && file.length() in 45L..MAX_AUDIO_INLINE_BYTES) {
+                    runCatching { file.readBytes() }.getOrNull()
+                } else {
+                    null
+                }
+                val useAudioPass = ArabicPostProcessor.shouldUseAudioGroundedPass(
+                    mode = selectedMode,
+                    rawTranscript = rawTranscript,
+                    dictationLanguage = dictationLang,
+                    deepPolishArabicChat = prefs.deepPolishArabicChat,
+                    hasGeminiKey = geminiKey.isNotBlank(),
+                    hasAudioBytes = audioBytes != null
+                )
+
                 if (voiceEditSource != null) {
                     VoiceTranscript(rawTranscript, VoiceProvider.GEMINI)
                 } else if (selectedMode == DictationMode.CHAT) {
-                    if (prefs.deepPolishArabicChat &&
+                    if (useAudioPass) {
+                        handler.post {
+                            if (token == generation && ::status.isInitialized) {
+                                status.setText(R.string.polishing)
+                            }
+                        }
+                        val audioPolished = runCatching {
+                            geminiClient.stream(
+                                geminiKey,
+                                geminiModel,
+                                selectedMode,
+                                audioBytes!!,
+                                glossary,
+                                usage,
+                                mimeType = "audio/wav",
+                                removeFillers = smartCleanup,
+                                referenceAudio = referenceAudio,
+                                foregroundOnly = myVoiceOnly,
+                                dictationLanguage = dictationLang,
+                                naturalChatStyle = naturalChat,
+                                surroundingContext = surroundingContext,
+                                onChunk = previewChunkConsumer(token)
+                            )
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                        val polished = audioPolished ?: runCatching {
+                            geminiClient.streamTextTransform(
+                                geminiKey,
+                                geminiModel,
+                                selectedMode,
+                                rawTranscript,
+                                glossary,
+                                usage,
+                                removeFillers = smartCleanup,
+                                naturalChatStyle = naturalChat,
+                                onChunk = previewChunkConsumer(token)
+                            )
+                        }.getOrNull()
+                        val finalText = polished?.takeIf { it.isNotBlank() }
+                            ?.let { AntiReplyGuard.sanitize(rawTranscript, it) }
+                            ?: rawTranscript
+                        val sanitized = ArabicPostProcessor.sanitizeNaturalChat(
+                            cleanTranscript(finalText, smartCleanup),
+                            selectedMode,
+                            naturalChat,
+                            rawTranscript
+                        )
+                        VoiceTranscript(sanitized, VoiceProvider.GEMINI)
+                    } else if (prefs.deepPolishArabicChat &&
                         ArabicPostProcessor.shouldPolishLiveChat(selectedMode, rawTranscript, geminiKey.isNotBlank())
                     ) {
                         handler.post {
@@ -3066,7 +3151,6 @@ class SahlVoiceImeService : InputMethodService() {
                                 status.setText(R.string.polishing)
                             }
                         }
-                        val previewBuf = StringBuilder()
                         val polished = runCatching {
                             geminiClient.streamTextTransform(
                                 geminiKey,
@@ -3076,17 +3160,9 @@ class SahlVoiceImeService : InputMethodService() {
                                 glossary,
                                 usage,
                                 removeFillers = smartCleanup,
-                                naturalChatStyle = naturalChat
-                            ) { chunk ->
-                                previewBuf.append(chunk)
-                                val snap = previewBuf.toString()
-                                handler.post {
-                                    if (token == generation && ::livePreview.isInitialized) {
-                                        livePreview.text = snap
-                                        livePreview.visibility = if (snap.isNotBlank()) View.VISIBLE else View.GONE
-                                    }
-                                }
-                            }
+                                naturalChatStyle = naturalChat,
+                                onChunk = previewChunkConsumer(token)
+                            )
                         }.getOrNull()
                         val finalText = polished?.takeIf { it.isNotBlank() }
                             ?.let { AntiReplyGuard.sanitize(rawTranscript, it) }
@@ -3108,37 +3184,80 @@ class SahlVoiceImeService : InputMethodService() {
                         }
                     }
                     val transformed = runCatching {
-                        geminiClient.streamTextTransform(
-                            geminiKey,
-                            geminiModel,
-                            selectedMode,
-                            rawTranscript,
-                            glossary,
-                            usage,
-                            removeFillers = smartCleanup
-                        ) {}
-                    }.getOrElse { error ->
-                        if (streamed || error is StreamCommitError) throw error
-                        val audio = file.readBytes()
-                        val router = VoiceEngineRouter(
-                            gemini = { m, bytes ->
-                                geminiClient.stream(
-                                    geminiKey, geminiModel, m, bytes, glossary, usage,
-                                    mimeType = "audio/wav", removeFillers = smartCleanup,
-                                    referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                                    dictationLanguage = dictationLang, naturalChatStyle = naturalChat
-                                ) { delta ->
-                                    commitStreamChunk(token, connection, delta, first = !streamed)
-                                    streamed = true
+                        if (useAudioPass) {
+                            geminiClient.stream(
+                                geminiKey,
+                                geminiModel,
+                                selectedMode,
+                                audioBytes!!,
+                                glossary,
+                                usage,
+                                mimeType = "audio/wav",
+                                removeFillers = smartCleanup,
+                                referenceAudio = referenceAudio,
+                                foregroundOnly = myVoiceOnly,
+                                dictationLanguage = dictationLang,
+                                naturalChatStyle = naturalChat,
+                                surroundingContext = surroundingContext,
+                                onChunk = previewChunkConsumer(token)
+                            )
+                        } else {
+                            geminiClient.streamTextTransform(
+                                geminiKey,
+                                geminiModel,
+                                selectedMode,
+                                rawTranscript,
+                                glossary,
+                                usage,
+                                removeFillers = smartCleanup,
+                                onChunk = previewChunkConsumer(token)
+                            )
+                        }
+                    }.getOrElse {
+                        val textFallback = if (useAudioPass) {
+                            runCatching {
+                                geminiClient.streamTextTransform(
+                                    geminiKey,
+                                    geminiModel,
+                                    selectedMode,
+                                    rawTranscript,
+                                    glossary,
+                                    usage,
+                                    removeFillers = smartCleanup,
+                                    onChunk = previewChunkConsumer(token)
+                                )
+                            }.getOrNull()?.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                        if (textFallback != null) {
+                            textFallback
+                        } else {
+                            val audio = audioBytes ?: file.readBytes()
+                            val router = VoiceEngineRouter(
+                                gemini = { m, bytes ->
+                                    geminiClient.stream(
+                                        geminiKey, geminiModel, m, bytes, glossary, usage,
+                                        mimeType = "audio/wav", removeFillers = smartCleanup,
+                                        referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
+                                        dictationLanguage = dictationLang, naturalChatStyle = naturalChat,
+                                        surroundingContext = surroundingContext,
+                                        onChunk = previewChunkConsumer(token)
+                                    )
+                                },
+                                groq = { m, bytes ->
+                                    cleanTranscript(
+                                        GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary, dictationLang),
+                                        smartCleanup
+                                    )
                                 }
-                            },
-                            groq = { m, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, m, bytes, glossary), smartCleanup) }
-                        )
-                        return@runCatching router.transcribe(
-                            providerMode, prefs.hasGroqKey(), selectedMode, audio,
-                            hasGeminiKey = geminiKey.isNotBlank(),
-                            hasCommittedGeminiText = { streamed }
-                        )
+                            )
+                            return@runCatching router.transcribe(
+                                providerMode, prefs.hasGroqKey(), selectedMode, audio,
+                                hasGeminiKey = geminiKey.isNotBlank(),
+                                hasCommittedGeminiText = { false }
+                            )
+                        }
                     }
                     VoiceTranscript(AntiReplyGuard.sanitize(rawTranscript, transformed), VoiceProvider.GEMINI)
                 }
@@ -3169,7 +3288,7 @@ class SahlVoiceImeService : InputMethodService() {
         awaitingSend = false; busy = true; dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.START_PROCESSING)
         render(if (voiceEditSource != null) R.string.editing_voice else R.string.polishing)
         job = executor.submit {
-            var streamed = false
+            val streamed = false
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
@@ -3178,32 +3297,34 @@ class SahlVoiceImeService : InputMethodService() {
                         geminiKey, geminiModel, selectedMode, audio, voiceEditSource,
                         glossary, usage, mimeType = mimeType,
                         referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
-                        dictationLanguage = dictationLang
-                    ) { delta ->
-                        commitStreamChunk(token, connection, delta, first = !streamed)
-                        streamed = true
-                    }
+                        dictationLanguage = dictationLang,
+                        onChunk = previewChunkConsumer(token)
+                    )
                     return@runCatching VoiceTranscript(edited, VoiceProvider.GEMINI)
                 }
                 val router = VoiceEngineRouter(
                     gemini = { mode, bytes ->
-                        geminiClient.stream(
+                        val raw = geminiClient.stream(
                             geminiKey, geminiModel, mode, bytes, glossary, usage,
                             mimeType = mimeType, removeFillers = smartCleanup,
                             referenceAudio = referenceAudio, foregroundOnly = myVoiceOnly,
                             dictationLanguage = dictationLang, naturalChatStyle = naturalChat,
-                            surroundingContext = surroundingContext
-                        ) { delta ->
-                            commitStreamChunk(token, connection, delta, first = !streamed)
-                            streamed = true
-                        }
+                            surroundingContext = surroundingContext,
+                            onChunk = previewChunkConsumer(token)
+                        )
+                        cleanTranscript(raw, smartCleanup)
                     },
-                    groq = { mode, bytes -> cleanTranscript(GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary), smartCleanup) }
+                    groq = { mode, bytes ->
+                        cleanTranscript(
+                            GroqVoiceClient().transcribe(prefs.groqKey(), groqModel, mode, bytes, glossary, dictationLang),
+                            smartCleanup
+                        )
+                    }
                 )
                 router.transcribe(
                     providerMode, prefs.hasGroqKey(), selectedMode, audio,
                     hasGeminiKey = geminiKey.isNotBlank(),
-                    hasCommittedGeminiText = { streamed }
+                    hasCommittedGeminiText = { false }
                 )
             }
             deliverTranscriptionResult(token, connection, selectedMode, streamed, response, edited = voiceEditSource != null, naturalChatStyle = naturalChat)
@@ -3557,5 +3678,9 @@ class SahlVoiceImeService : InputMethodService() {
         lexiconExecutor.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    private companion object {
+        private const val MAX_AUDIO_INLINE_BYTES = 12L * 1024L * 1024L
     }
 }

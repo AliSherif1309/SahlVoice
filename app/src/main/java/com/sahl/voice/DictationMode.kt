@@ -28,17 +28,28 @@ internal const val ANTI_REPLY_GUARD =
 
 private const val NATURAL_CHAT_STYLE_RULE =
     "Natural Chat Style (WhatsApp / Casual Dialect): " +
-        "Keep spoken Arabic dialect (Egyptian, Gulf, or Levantine) 100% natural — " +
+        "Keep spoken Arabic dialect (Egyptian, Gulf, or Levantine — العامية) 100% natural — " +
         "NEVER formalize colloquial words into Modern Standard Arabic (MSA): " +
         "keep معاها (NOT معها), قولها (NOT قل لها), ليا (NOT ليّ), معرفش (NOT ما أعرفش), " +
         "تحولهالي (NOT تحولها لي), and natural انت. " +
+        "Preserve colloquial verb prefixes, negation, and everyday dialect words exactly as spoken: " +
+        "بـ (بقولك، بعمل، بشتغل), هـ (هروح، هكلمك، هبعتلك), مـ...ـش (مفيش، مقدرتش، مروحتش، مشفتوش), " +
+        "عايز، عشان، إزاي، دلوقتي، لسه، مش، كده، برضو، معلش، طب، بص، خلاص، ماشي، أيوة، فين، إمتى، ليه، إيه، مين " +
+        "(and Gulf/Levantine like شلونك، وش، أبغى، الحين، شو، بدي، هيك، كتير). " +
+        "Egyptian phonology-to-spelling rule: when ق is pronounced as a glottal stop, ALWAYS spell it with ق " +
+        "(دلوقتي، أقول، دقيقة، وقت، فعلا، تقرير، قوي، قريب); when ج is pronounced as hard g, ALWAYS spell it with ج (جاي، حاجة، جديد، جميل، راجل). " +
+        "Keep clean casual readability: write إن شاء الله (not انشاء الله), distinguish feminine ة vs pronoun ه (حاجة، دقيقة، مشكلة vs بيته، معاه، قاله), " +
+        "and use Arabic question mark (؟) instead of Latin ? inside Arabic text. " +
         "Use minimal, human WhatsApp punctuation: NEVER insert Arabic semicolons (؛), colons (:), " +
         "em-dashes (—), standalone diacritics/shadda (ّ), or excessive commas every few words. " +
-        "Fix ONLY real speech-to-text typos or misheard words while keeping the speaker's exact casual voice."
+        "Fix ONLY real speech-to-text typos or misheard words while keeping the speaker's exact casual voice. " +
+        "Calibration example: \"بقولك إيه، انت فين دلوقتي؟ معلش معرفش أوصل بدري عشان الزحمة، هكلمك أول ما أخلص إن شاء الله\""
 
 private const val CHAT_BASE_AUDIO_PROMPT =
     "Faithfully transcribe the exact spoken words in natural Egyptian Arabic, other Arabic, or English, " +
-        "preserving Arabic-English code-switching. Preserve the speaker's natural dialect (e.g. Egyptian Arabic)—" +
+        "preserving Arabic-English code-switching. Listen carefully to colloquial Arabic (العامية — especially Egyptian, Gulf, and Levantine): " +
+        "transcribe the exact dialect words actually spoken rather than substituting Modern Standard Arabic equivalents or phonetically similar MSA words. " +
+        "Preserve the speaker's natural dialect (e.g. Egyptian Arabic)—" +
         "NEVER convert casual chat into stiff Modern Standard Arabic (MSA). Never replace a spoken word, proper noun, or kinship term " +
         "with a more common word, idiom, or phrase. Preserve the original meaning and spoken terms."
 
@@ -50,9 +61,17 @@ enum class DictationMode(val label: Int, val prompt: String) {
     FORMAL(
         R.string.formal,
         "Transcribe and polish the audio into concise professional Arabic or English matching the spoken language, ready for work emails and formal messages. " +
+            "If the speaker uses colloquial Arabic (العامية — e.g. Egyptian, Gulf, or Levantine), accurately understand the colloquial idioms and intent, " +
+            "then express the exact same meaning in clear, concise Modern Standard Arabic (الفصحى) without dropping details. " +
             "Preserve the meaning. " + ARABIC_FORMAL_PROOFREADING_RULE
     ),
-    TRANSLATE(R.string.translate, "Translate the audio bidirectionally: Arabic speech becomes natural idiomatic English; English speech becomes natural clear Arabic. For mixed speech use the opposite of the dominant language. Preserve meaning.");
+    TRANSLATE(
+        R.string.translate,
+        "Translate the audio bidirectionally: Arabic speech becomes natural idiomatic English; English speech becomes natural clear Arabic. " +
+            "If the speaker uses colloquial Arabic (العامية — e.g. Egyptian, Gulf, or Levantine) or Arabic-English code-switching, " +
+            "accurately capture the colloquial idioms and real intent and translate into natural idiomatic English (not stiff literal translation). " +
+            "For mixed speech use the opposite of the dominant language. Preserve meaning."
+    );
     fun instruction(
         removeFillers: Boolean = true,
         foregroundOnly: Boolean = false,
@@ -98,7 +117,8 @@ enum class DictationMode(val label: Int, val prompt: String) {
 
     private companion object {
         const val FILLER_OMISSION_RULE =
-            "Omit vocal hesitation fillers and disfluencies (such as uh, um, er, ah, hmm, and Arabic hesitation sounds) without altering meaningful spoken words."
+            "Omit vocal hesitation fillers and disfluencies (such as uh, um, er, ah, hmm, اممم, آآآه, هممم) without altering meaningful spoken words — " +
+                "NEVER delete natural Arabic colloquial discourse words like يعني، طب، بص، كده، معلش، والله، أصلا، بس."
         const val VOICE_PROFILE_RULE =
             "A reference voice sample of the primary speaker is provided first, followed by the dictation audio. Use the reference sample ONLY to identify the primary speaker's voice timbre—ignore the language and words spoken in the reference sample. Transcribe ONLY speech spoken by the primary speaker in the dictation audio, in the language actually spoken in the dictation audio (Arabic in Arabic script, English in Latin script). Completely ignore any other speakers, nearby conversations, or background audio. If the primary speaker did not speak, return an empty response."
         const val FOREGROUND_SPEAKER_RULE =

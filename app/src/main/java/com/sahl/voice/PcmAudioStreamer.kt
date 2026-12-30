@@ -68,6 +68,7 @@ internal class PcmAudioStreamer(private val context: Context) {
     private var wavFile: File? = null
     @Volatile private var running = false
     @Volatile private var currentLevel = 0
+    @Volatile private var peakLevel = 0
 
     @SuppressLint("MissingPermission")
     fun start(autoStopSilenceMs: Long, callback: Callback): File =
@@ -102,6 +103,7 @@ internal class PcmAudioStreamer(private val context: Context) {
 
         running = true
         currentLevel = 0
+        peakLevel = 0
         audioRecord.startRecording()
         if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             runCatching { stream.close() }
@@ -130,6 +132,7 @@ internal class PcmAudioStreamer(private val context: Context) {
                         out.write(actual)
                         val level = computeLevel(actual)
                         currentLevel = level
+                        if (level > peakLevel) peakLevel = level
                         callback.onAmplitude(level)
                         callback.onPcmChunk(actual)
 
@@ -170,6 +173,8 @@ internal class PcmAudioStreamer(private val context: Context) {
 
     fun amplitude(): Int = currentLevel
 
+    fun heardSpeech(): Boolean = peakLevel >= SPEECH_LEVEL_THRESHOLD
+
     fun stop(): File {
         running = false
         val current = record ?: error("No recording")
@@ -201,6 +206,7 @@ internal class PcmAudioStreamer(private val context: Context) {
         releaseEffects()
         runCatching { current?.release() }
         currentLevel = 0
+        peakLevel = 0
         wavFile?.delete()
         wavFile = null
     }

@@ -131,9 +131,15 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         val terms = GlossaryHints.normalize(glossary)
         val langHint = when (dictationLanguage) {
             DictationLanguage.AUTO -> ""
-            DictationLanguage.AR_EG_EN -> " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script)."
-            DictationLanguage.AR_EN -> " Expected speech language: Arabic (in Arabic script) and English (in Latin script)."
-            DictationLanguage.AR_ONLY -> " Expected speech language: Arabic only, written in Arabic script."
+            DictationLanguage.AR_EG_EN ->
+                " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script) — " +
+                    "transcribe colloquial Egyptian Arabic (العامية المصرية) naturally with code-switching."
+            DictationLanguage.AR_EN ->
+                " Expected speech language: Arabic (in Arabic script) and English (in Latin script) — " +
+                    "preserve the speaker's natural Arabic dialect (العامية) with code-switching."
+            DictationLanguage.AR_ONLY ->
+                " Expected speech language: Arabic only, written in Arabic script " +
+                    "(preserve the speaker's natural spoken dialect in Chat mode)."
             DictationLanguage.EN_ONLY -> " Expected speech language: English only, written in Latin script."
         }
         val base = mode.instruction(removeFillers, foregroundOnly, hasVoiceProfile, naturalChatStyle) + langHint
@@ -162,9 +168,15 @@ class GeminiVoiceClient(private val open: (URL) -> HttpURLConnection = { it.open
         val terms = GlossaryHints.normalize(glossary)
         val langHint = when (dictationLanguage) {
             DictationLanguage.AUTO -> ""
-            DictationLanguage.AR_EG_EN -> " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script)."
-            DictationLanguage.AR_EN -> " Expected speech language: Arabic (in Arabic script) and English (in Latin script)."
-            DictationLanguage.AR_ONLY -> " Expected speech language: Arabic only, written in Arabic script."
+            DictationLanguage.AR_EG_EN ->
+                " Expected speech language: Egyptian Arabic (in Arabic script) and English (in Latin script) — " +
+                    "transcribe colloquial Egyptian Arabic (العامية المصرية) naturally with code-switching."
+            DictationLanguage.AR_EN ->
+                " Expected speech language: Arabic (in Arabic script) and English (in Latin script) — " +
+                    "preserve the speaker's natural Arabic dialect (العامية) with code-switching."
+            DictationLanguage.AR_ONLY ->
+                " Expected speech language: Arabic only, written in Arabic script " +
+                    "(preserve the speaker's natural spoken dialect in Chat mode)."
             DictationLanguage.EN_ONLY -> " Expected speech language: English only, written in Latin script."
         }
         val isolationRule = when {
