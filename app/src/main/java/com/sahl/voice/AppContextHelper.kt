@@ -84,7 +84,10 @@ internal object AppContextHelper {
 
     private val NEWLINE_CMD = Regex("(?:^|\\s+)(?:سطر\\s+جديد|انزل\\s+سطر|new\\s+line)\\s*[.،,؟?]?$", RegexOption.IGNORE_CASE)
     private val SCRATCH_CMD = Regex("(?:^|\\s+)(?:امسح\\s+(?:آخر|اخر)\\s+(?:جملة|جمله|كلمة|كلمه)|تراجع|scratch\\s+that|delete\\s+last)\\s*[.،,؟?]?$", RegexOption.IGNORE_CASE)
-    private val SEND_CMD = Regex("(?:^|\\s+)(?:ابعت|أرسل|ارسل|send\\s+it|send\\s+message)\\s*[.،,؟?]?$", RegexOption.IGNORE_CASE)
+    private val SEND_CMD = Regex(
+        "(?:^|\\s+)(?:(?:ابعت|أرسل|ارسل)\\s+(?:الرسالة|الرساله|دلوقتي|الآن|الان)|send\\s+it|send\\s+message)\\s*[.،,؟?]?$",
+        RegexOption.IGNORE_CASE
+    )
 
     fun extractSpokenCommand(rawText: String, enabled: Boolean): SpokenCommandResult {
         if (!enabled || rawText.isBlank()) return SpokenCommandResult(rawText, null)

@@ -14,6 +14,30 @@ internal object ArabicPostProcessor {
         mode == DictationMode.CHAT && hasGeminiKey && containsArabic(text)
 
     /**
+     * Decides whether a completed Live Streaming session should re-listen to the saved WAV audio
+     * with the multimodal Gemini LLM instead of relying on text-only polishing of the Live draft.
+     *
+     * Colloquial Arabic (العامية) is often misheard or formalized by live ASR; sending the
+     * recorded WAV directly to Gemini lets the LLM hear the real dialect audio while keeping
+     * English-only Chat instant (zero extra latency).
+     */
+    fun shouldUseAudioGroundedPass(
+        mode: DictationMode,
+        rawTranscript: String,
+        dictationLanguage: DictationLanguage,
+        deepPolishArabicChat: Boolean,
+        hasGeminiKey: Boolean,
+        hasAudioBytes: Boolean
+    ): Boolean {
+        if (!hasGeminiKey || !hasAudioBytes) return false
+        val isArabicSession = containsArabic(rawTranscript) || dictationLanguage == DictationLanguage.AR_ONLY
+        return when (mode) {
+            DictationMode.CHAT -> deepPolishArabicChat && isArabicSession
+            DictationMode.FORMAL, DictationMode.TRANSLATE -> isArabicSession
+        }
+    }
+
+    /**
      * Deterministic script-punctuation normalization only (no hardcoded word-replacement dictionary).
      * Converts Latin `?` and `,` to Arabic `؟` and `،` when adjacent to Arabic script and trims
      * extra spaces before Arabic punctuation while leaving URLs, emails, numbers, and English intact.

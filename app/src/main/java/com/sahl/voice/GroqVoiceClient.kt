@@ -8,12 +8,29 @@ import java.net.URL
 import java.util.UUID
 
 class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
-    fun transcribe(key: String, model: String, mode: DictationMode, audio: ByteArray, glossary: String = ""): String {
+    fun transcribe(
+        key: String,
+        model: String,
+        mode: DictationMode,
+        audio: ByteArray,
+        glossary: String = "",
+        dictationLanguage: DictationLanguage = DictationLanguage.AUTO
+    ): String {
         validate(key, model)
         // The translation endpoint auto-detects source speech and always produces English.
         val translating = mode == DictationMode.TRANSLATE
         val endpoint = if (translating) "translations" else "transcriptions"
         val selectedModel = if (translating && model == DEFAULT_MODEL) TRANSLATION_MODEL else model
+        val languageCode = if (translating) null else when (dictationLanguage) {
+            DictationLanguage.AR_ONLY -> "ar"
+            DictationLanguage.EN_ONLY -> "en"
+            else -> null
+        }
+        val styleAnchor = if (translating) "" else when (dictationLanguage) {
+            DictationLanguage.AR_EG_EN, DictationLanguage.AR_ONLY -> EGYPTIAN_STYLE_ANCHOR
+            DictationLanguage.AR_EN -> GENERAL_ARABIC_STYLE_ANCHOR
+            DictationLanguage.AUTO, DictationLanguage.EN_ONLY -> ""
+        }
         val boundary = "SahlVoice-${UUID.randomUUID()}"
         return execute(URL("$API/audio/$endpoint"), key, { connection ->
             connection.requestMethod = "POST"
@@ -38,7 +55,8 @@ class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openCo
                 line("")
                 field("model", selectedModel)
                 field("response_format", "json")
-                GlossaryHints.whisperPrompt(glossary).takeIf { it.isNotEmpty() }?.let { field("prompt", it) }
+                languageCode?.let { field("language", it) }
+                GlossaryHints.whisperPrompt(glossary, styleAnchor).takeIf { it.isNotEmpty() }?.let { field("prompt", it) }
                 line("--$boundary--")
             }
         }) { status, connection ->
@@ -109,5 +127,9 @@ class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openCo
         const val DEFAULT_MODEL = "whisper-large-v3-turbo"
         const val TRANSLATION_MODEL = "whisper-large-v3"
         private const val API = "https://api.groq.com/openai/v1"
+        internal const val EGYPTIAN_STYLE_ANCHOR =
+            "كلام بالعامية المصرية طبيعي: إزيك عامل إيه؟ دلوقتي إن شاء الله، عشان، معلش، مفيش مشكلة"
+        internal const val GENERAL_ARABIC_STYLE_ANCHOR =
+            "كلام عربي طبيعي: إن شاء الله، أخبارك إيه؟"
     }
 }

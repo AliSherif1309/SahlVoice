@@ -239,11 +239,11 @@
     <string name="per_app_auto_mode">Per-app smart mode</string>
     <string name="per_app_auto_mode_desc">Auto-pick Chat in messaging apps and Formal in email/work apps</string>
     <string name="deep_polish_arabic_chat">Deep polish Arabic chat</string>
-    <string name="deep_polish_arabic_chat_desc">Run a second orthography pass after live streaming (turn off for instant results)</string>
+    <string name="deep_polish_arabic_chat_desc">Re-listen to Arabic audio with Gemini LLM after live streaming for natural dialect accuracy (turn off for instant results)</string>
     <string name="offline_fallback">Offline speech fallback</string>
     <string name="offline_fallback_desc">Use on-device Android speech recognition when offline</string>
     <string name="voice_commands">Spoken voice commands</string>
-    <string name="voice_commands_desc">Handle trailing commands like “new line”, “scratch that”, or “send”</string>
+    <string name="voice_commands_desc">Handle trailing commands like “new line”, “scratch that”, or “send it”</string>
     <string name="double_space_period">Double-space period</string>
     <string name="double_space_period_desc">Insert a period when tapping Space twice</string>
     <string name="arabic_indic_digits">Arabic-Indic digits (١٢٣)</string>

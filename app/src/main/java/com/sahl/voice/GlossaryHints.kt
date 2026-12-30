@@ -7,12 +7,19 @@ internal object GlossaryHints {
         .filter { it.isNotEmpty() }
         .distinct()
 
-    fun whisperPrompt(input: String): String {
+    fun whisperPrompt(input: String, styleAnchor: String = ""): String {
         // UTF-8 bytes bound the token count even for Arabic and uncommon spellings.
         val terms = normalize(input).joinToString(", ")
+        val anchor = styleAnchor.trim()
+        val combined = when {
+            terms.isNotEmpty() && anchor.isNotEmpty() -> "$terms. $anchor"
+            terms.isNotEmpty() -> terms
+            else -> anchor
+        }
+        if (combined.isEmpty()) return ""
         val prompt = StringBuilder()
         var remainingBytes = 224
-        val iterator = terms.codePoints().iterator()
+        val iterator = combined.codePoints().iterator()
         while (iterator.hasNext()) {
             val codePoint = iterator.nextInt()
             val text = String(Character.toChars(codePoint))
@@ -20,6 +27,6 @@ internal object GlossaryHints {
             if (remainingBytes < 0) break
             prompt.append(text)
         }
-        return prompt.toString().trimEnd(' ', ',')
+        return prompt.toString().trimEnd(' ', ',', '.')
     }
 }

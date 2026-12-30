@@ -14,7 +14,17 @@ enum class DictationLanguage(val label: Int, val codes: List<String>) {
     AR_EG_EN(R.string.lang_ar_eg_en, listOf("ar-EG", "en-US")),
     AR_EN(R.string.lang_ar_en, listOf("ar", "en")),
     AR_ONLY(R.string.lang_ar_only, listOf("ar-EG")),
-    EN_ONLY(R.string.lang_en_only, listOf("en-US"))
+    EN_ONLY(R.string.lang_en_only, listOf("en-US"));
+
+    /**
+     * Returns explicit BCP-47 language hints for Gemini Live Transcribe.
+     * Even when set to AUTO ("Arabic and English"), supplying Arabic + English hints
+     * prevents live ASR from drifting into unrelated languages on short colloquial Arabic phrases.
+     */
+    fun effectiveLiveCodes(preferArabicFirst: Boolean): List<String> = when (this) {
+        AUTO -> if (preferArabicFirst) listOf("ar-EG", "en-US") else listOf("en-US", "ar-EG")
+        else -> codes
+    }
 }
 
 internal class GeminiLiveTranscribeClient(
@@ -295,6 +305,7 @@ internal class GeminiLiveTranscribeClient(
         glossary: String,
         usage: GeminiUsageTracker? = null,
         sourceText: String? = null,
+        overrideLanguageCodes: List<String>? = null,
         listener: Listener
     ): Session {
         if (key.isBlank()) throw VoiceError.MissingApiKey
@@ -315,7 +326,7 @@ internal class GeminiLiveTranscribeClient(
             throw VoiceError.NetworkError
         }
         try {
-            socket.sendText(setupMessage(effectiveSmart, language.codes, glossary, normalizedSource))
+            socket.sendText(setupMessage(effectiveSmart, overrideLanguageCodes ?: language.codes, glossary, normalizedSource))
         } catch (_: IOException) {
             socket.close()
             throw VoiceError.NetworkError
