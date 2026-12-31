@@ -11,7 +11,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -237,7 +239,8 @@ object SahlUi {
         isAllCaps = false
         textSize = 14f
         setTextColor(ink(c))
-        background = subShape(c, 12)
+        val rippleColor = if (dark(c)) 0x26FFFFFF else 0x18059669
+        background = RippleDrawable(ColorStateList.valueOf(rippleColor), subShape(c, 12), subShape(c, 12))
         backgroundTintList = null
         minHeight = dp(c, 46)
         setPaddingRelative(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8))
@@ -250,11 +253,106 @@ object SahlUi {
         textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
-        background = shape(EMERALD, dpF(c, 12))
+        val base = shape(EMERALD, dpF(c, 12))
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), base, base)
         backgroundTintList = null
         minHeight = dp(c, 46)
         setPaddingRelative(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8))
         setOnClickListener { action() }
+    }
+
+    fun inputField(
+        c: Context,
+        hintText: String,
+        isPassword: Boolean = false,
+        multiline: Boolean = false,
+        minLinesCount: Int = 1
+    ) = EditText(c).apply {
+        hint = hintText
+        textSize = 14.5f
+        setTextColor(ink(c))
+        setHintTextColor(mutedInk(c))
+        background = subShape(c, 12)
+        val padH = dp(c, 12)
+        val padV = dp(c, 12)
+        setPaddingRelative(padH, padV, padH, padV)
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        inputType = when {
+            isPassword -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            multiline -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            else -> InputType.TYPE_CLASS_TEXT
+        }
+        if (multiline) {
+            minLines = minLinesCount
+            gravity = Gravity.TOP or Gravity.START
+        } else {
+            isSingleLine = true
+        }
+    }
+
+    fun optionList(
+        c: Context,
+        labels: List<String>,
+        selectedIndex: Int,
+        onSelect: (Int) -> Unit
+    ): LinearLayout {
+        val container = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val rows = ArrayList<Pair<LinearLayout, TextView>>(labels.size)
+        fun style(active: Int) {
+            rows.forEachIndexed { idx, (row, indicator) ->
+                val selected = idx == active
+                row.background = if (selected) {
+                    GradientDrawable().apply {
+                        setColor(if (dark(c)) 0xFF132D24.toInt() else 0xFFE3F5EE.toInt())
+                        cornerRadius = dpF(c, 12)
+                        setStroke(dp(c, 1).coerceAtLeast(1), EMERALD)
+                    }
+                } else {
+                    subShape(c, 12)
+                }
+                indicator.text = if (selected) "✓" else ""
+                indicator.background = if (selected) {
+                    pillShape(EMERALD)
+                } else {
+                    pillShape(Color.TRANSPARENT, mutedInk(c), dp(c, 1).coerceAtLeast(1))
+                }
+                indicator.setTextColor(Color.WHITE)
+            }
+        }
+        labels.forEachIndexed { index, label ->
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val padH = dp(c, 12)
+                val padV = dp(c, 10)
+                setPaddingRelative(padH, padV, padH, padV)
+                setOnClickListener {
+                    style(index)
+                    onSelect(index)
+                }
+            }
+            val tv = TextView(c).apply {
+                text = label
+                textSize = 13.5f
+                setTextColor(ink(c))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+            }
+            val indicator = TextView(c).apply {
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            }
+            row.addView(tv, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(c, 10) })
+            row.addView(indicator, LinearLayout.LayoutParams(dp(c, 22), dp(c, 22)))
+            rows.add(row to indicator)
+            container.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                if (index < labels.lastIndex) bottomMargin = dp(c, 6)
+            })
+        }
+        style(selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)))
+        return container
     }
 
     fun icon(c: Context, drawable: Int, label: Int, action: () -> Unit) = ImageButton(c).apply {
@@ -356,7 +454,8 @@ object SahlUi {
         view.setOnApplyWindowInsetsListener { v, i ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val edges = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(left + edges.left, top + edges.top, right + edges.right, bottom + edges.bottom)
+                val ime = i.getInsets(WindowInsets.Type.ime())
+                v.setPadding(left + edges.left, top + edges.top, right + edges.right, bottom + maxOf(edges.bottom, ime.bottom))
             } else {
                 @Suppress("DEPRECATION")
                 v.setPadding(left + i.systemWindowInsetLeft, top + i.systemWindowInsetTop, right + i.systemWindowInsetRight, bottom + i.systemWindowInsetBottom)

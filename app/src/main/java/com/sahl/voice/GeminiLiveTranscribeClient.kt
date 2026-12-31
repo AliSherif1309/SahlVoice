@@ -13,16 +13,16 @@ enum class DictationLanguage(val label: Int, val codes: List<String>) {
     AUTO(R.string.lang_auto, emptyList()),
     AR_EG_EN(R.string.lang_ar_eg_en, listOf("ar-EG", "en-US")),
     AR_EN(R.string.lang_ar_en, listOf("ar", "en")),
-    AR_ONLY(R.string.lang_ar_only, listOf("ar-EG")),
+    AR_ONLY(R.string.lang_ar_only, listOf("ar")),
     EN_ONLY(R.string.lang_en_only, listOf("en-US"));
 
     /**
      * Returns explicit BCP-47 language hints for Gemini Live Transcribe.
-     * Even when set to AUTO ("Arabic and English"), supplying Arabic + English hints
-     * prevents live ASR from drifting into unrelated languages on short colloquial Arabic phrases.
+     * Using pan-Arabic "ar" covers Egyptian, Gulf/Saudi, Levantine, Iraqi, Sudanese, Maghrebi,
+     * and MSA without biasing every dialect toward Egyptian "ar-EG".
      */
     fun effectiveLiveCodes(preferArabicFirst: Boolean): List<String> = when (this) {
-        AUTO -> if (preferArabicFirst) listOf("ar-EG", "en-US") else listOf("en-US", "ar-EG")
+        AUTO -> if (preferArabicFirst) listOf("ar", "en-US") else listOf("en-US", "ar")
         else -> codes
     }
 }
@@ -110,7 +110,7 @@ internal class GeminiLiveTranscribeClient(
             }
         }
 
-        fun finishAndAwait(timeoutMs: Long = if (voiceEdit) 5_000 else 3_500): String {
+        fun finishAndAwait(timeoutMs: Long = if (voiceEdit) 5_000 else 2_000): String {
             var shouldSendEnd = false
             var alreadyHasFinal = false
             synchronized(lock) {
@@ -126,7 +126,7 @@ internal class GeminiLiveTranscribeClient(
             if (shouldSendEnd) {
                 enqueueWrite(endSignalMessage())
             }
-            val waitMs = if (alreadyHasFinal) 600L else timeoutMs
+            val waitMs = if (alreadyHasFinal) 350L else timeoutMs
             finishLatch.await(waitMs, TimeUnit.MILLISECONDS)
             close()
             synchronized(lock) {

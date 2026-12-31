@@ -11,6 +11,7 @@ import android.view.animation.LinearInterpolator
 internal class StageHaloView(context: Context) : View(context) {
     private var state: ImeDictationState = ImeDictationState.IDLE
     private var animProgress = 0f
+    private var silenceProgress = 0f
     private var animator: ValueAnimator? = null
     private val rect = RectF()
 
@@ -25,11 +26,37 @@ internal class StageHaloView(context: Context) : View(context) {
         style = Paint.Style.STROKE
     }
 
+    fun setSilenceProgress(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (silenceProgress != clamped) {
+            silenceProgress = clamped
+            if (state == ImeDictationState.LISTENING) {
+                invalidate()
+            }
+        }
+    }
+
     fun setState(newState: ImeDictationState) {
         if (state == newState) return
         state = newState
+        if (newState != ImeDictationState.LISTENING) {
+            silenceProgress = 0f
+        }
         stopAnim()
         when (newState) {
+            ImeDictationState.LISTENING -> {
+                visibility = View.VISIBLE
+                animator = ValueAnimator.ofFloat(0.45f, 1.0f).apply {
+                    duration = 1200L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener {
+                        animProgress = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
             ImeDictationState.PROCESSING -> {
                 visibility = View.VISIBLE
                 animator = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -56,7 +83,7 @@ internal class StageHaloView(context: Context) : View(context) {
                     start()
                 }
             }
-            ImeDictationState.IDLE, ImeDictationState.LISTENING -> {
+            ImeDictationState.IDLE -> {
                 visibility = View.INVISIBLE
                 animProgress = 0f
                 invalidate()
@@ -86,6 +113,28 @@ internal class StageHaloView(context: Context) : View(context) {
         val baseRadius = (minOf(w, h) / 2f) - (5f * density)
 
         when (state) {
+            ImeDictationState.LISTENING -> {
+                val pulse = animProgress.coerceIn(0.45f, 1f)
+                val outerRadius = baseRadius + 1.5f * density
+                haloPaint.strokeWidth = (4f + 3f * pulse) * density
+                haloPaint.color = SahlUi.EMERALD_BRIGHT
+                haloPaint.alpha = (90 * pulse).toInt()
+                canvas.drawCircle(cx, cy, outerRadius, haloPaint)
+
+                accentPaint.strokeWidth = 2.5f * density
+                accentPaint.color = SahlUi.EMERALD_BRIGHT
+                accentPaint.alpha = (220 * pulse).toInt()
+                canvas.drawCircle(cx, cy, baseRadius - 2f * density, accentPaint)
+
+                if (silenceProgress > 0.02f) {
+                    val arcRadius = baseRadius + 2.5f * density
+                    rect.set(cx - arcRadius, cy - arcRadius, cx + arcRadius, cy + arcRadius)
+                    accentPaint.strokeWidth = 2.8f * density
+                    accentPaint.color = SahlUi.GOLD_BRIGHT
+                    accentPaint.alpha = 235
+                    canvas.drawArc(rect, -90f, 360f * silenceProgress, false, accentPaint)
+                }
+            }
             ImeDictationState.PROCESSING -> {
                 val stroke = 3f * density
                 trackPaint.strokeWidth = stroke

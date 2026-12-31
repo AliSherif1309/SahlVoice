@@ -41,6 +41,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         fun onCursorMove(steps: Int)
         fun onEnterTap()
         fun onLanguageSwitch()
+        fun onSwitchImePicker() {}
         fun onNumpadToggle()
         fun onEmojiToggle()
         fun onSwipeGesture(normalizedPath: List<SwipePoint>)
@@ -56,6 +57,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         EMOJI,
         LANG,
         SPACE,
+        COMMA,
         PUNCT,
         ENTER,
         RAIL_EXPAND,
@@ -137,9 +139,13 @@ internal class SahlKeyboardView(context: Context) : View(context) {
     private val keyShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val keyStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dpF(1f).coerceAtLeast(1f)
+        strokeWidth = dpF(0.75f).coerceAtLeast(1f)
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT
+    }
+    private val boldLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
@@ -176,6 +182,15 @@ internal class SahlKeyboardView(context: Context) : View(context) {
             triggerHaptic(light = true)
             listener?.onBackspaceTap()
             handler.postDelayed(backspaceRepeatRunnable, 75L)
+            return@Runnable
+        }
+        if (key.kind == KeyKind.LANG) {
+            triggerHaptic(light = false)
+            pressedKeys.clear()
+            primaryKey = null
+            primaryPointerId = MotionEvent.INVALID_POINTER_ID
+            invalidate()
+            listener?.onSwitchImePicker()
             return@Runnable
         }
         if (key.variants.isNotEmpty()) {
@@ -335,10 +350,10 @@ internal class SahlKeyboardView(context: Context) : View(context) {
 
     private fun computeKeyRects(totalW: Int, totalH: Int) {
         keys.clear()
-        val padH = dpF(2f)
-        val padV = dpF(3f)
-        val keyGap = dpF(3.5f)
-        val rowGap = dpF(5f)
+        val padH = dpF(2.5f)
+        val padV = dpF(4f)
+        val keyGap = dpF(4f)
+        val rowGap = dpF(6f)
         val railW = if (oneHandedMode == OneHandedMode.OFF) 0f else dpF(48f)
 
         val kbLeft = padH + if (oneHandedMode == OneHandedMode.RIGHT) railW else 0f
@@ -470,10 +485,10 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         }
         letterAreaRect.set(kbLeft, letterTop, kbRight, y - rowGap)
 
-        // Bottom Row: [123] [Emoji] [EN/ع] [   Space   ] [Punct/@//] [Enter]
+        // Bottom Row: [123] [Emoji] [EN/ع] [   Space   ] [Comma] [Punct/@//] [Enter]
         val bottomH = unitH
         val bottomGap = dpF(4f)
-        val bWeights = floatArrayOf(1.22f, 1.02f, 1.12f, 3.65f, 1.08f, 1.48f)
+        val bWeights = floatArrayOf(1.18f, 0.92f, 0.96f, 3.35f, 0.88f, 0.96f, 1.38f)
         val bSum = bWeights.sum()
         val bUsable = kbW - bottomGap * (bWeights.size - 1)
         var bx = kbLeft
@@ -529,16 +544,51 @@ internal class SahlKeyboardView(context: Context) : View(context) {
                 rowIndex = 4
             )
         )
-        val quickKey = KeyboardLayouts.quickKeyForContext(language, fieldContext)
+        val commaKey = if (language == KeyboardLanguage.AR) "،" else ","
+        val commaVariants = if (language == KeyboardLanguage.AR) {
+            listOf("،", ",", "؟", "!", ":", "؛")
+        } else {
+            listOf(",", "،", ";", ":", "?", "!")
+        }
+        keys.add(
+            KeyModel(
+                id = "comma",
+                baseKey = commaKey,
+                label = commaKey,
+                hint = null,
+                kind = KeyKind.COMMA,
+                rect = nextRect(bWeights[4]),
+                variants = commaVariants,
+                rowIndex = 4
+            )
+        )
+        val quickKey = when (fieldContext) {
+            InputFieldContext.EMAIL -> "@"
+            InputFieldContext.URI -> "/"
+            else -> "."
+        }
+        val quickVariants = when {
+            fieldContext == InputFieldContext.EMAIL || fieldContext == InputFieldContext.URI ->
+                KeyboardLayouts.variantsFor(quickKey)
+            language == KeyboardLanguage.AR ->
+                listOf("؟", "!", "،", ":", "؛", "…", "?")
+            else -> KeyboardLayouts.variantsFor(".")
+        }
+        val quickHint = when {
+            fieldContext == InputFieldContext.EMAIL || fieldContext == InputFieldContext.URI ->
+                quickVariants.firstOrNull()
+            language == KeyboardLanguage.AR -> "؟"
+            else -> null
+        }
         keys.add(
             KeyModel(
                 id = "punct",
                 baseKey = quickKey,
                 label = quickKey,
-                hint = KeyboardLayouts.variantsFor(quickKey).firstOrNull(),
+                hint = quickHint,
                 kind = KeyKind.PUNCT,
-                rect = nextRect(bWeights[4]),
-                variants = KeyboardLayouts.variantsFor(quickKey),
+                rect = nextRect(bWeights[5]),
+                variants = quickVariants,
                 rowIndex = 4
             )
         )
@@ -588,18 +638,18 @@ internal class SahlKeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val dark = SahlUi.dark(context)
-        val radius = dpF(8f)
-        val shadowOffset = dpF(1.6f)
+        val radius = dpF(6.5f)
+        val shadowOffset = dpF(1.2f)
         val pressedSet = pressedKeys.values.toHashSet()
 
-        val letterFill = if (dark) 0xFF122C24.toInt() else 0xFFFFFFFF.toInt()
-        val letterShadow = if (dark) 0xFF06120F.toInt() else 0xFFC5D3CD.toInt()
-        val letterBorder = if (dark) 0xFF1F4237.toInt() else 0xFFD4DFDA.toInt()
-        val funcFill = if (dark) 0xFF0B1F19.toInt() else 0xFFDCE7E2.toInt()
-        val pressedFill = if (dark) 0xFF1C4D3E.toInt() else 0xFFD2ECE3.toInt()
-        val pressedBorder = if (dark) SahlUi.GOLD_BRIGHT else SahlUi.EMERALD
-        val inkColor = SahlUi.ink(context)
-        val hintColor = if (dark) 0xFF7FA397.toInt() else 0xFF6B847B.toInt()
+        val letterFill = if (dark) 0xFF1A2522.toInt() else 0xFFFFFFFF.toInt()
+        val letterShadow = if (dark) 0xFF050908.toInt() else 0xFFBAC8C2.toInt()
+        val letterBorder = if (dark) 0x16FFFFFF else 0x14000000
+        val funcFill = if (dark) 0xFF121B18.toInt() else 0xFFD3DDD9.toInt()
+        val pressedFill = if (dark) 0xFF244037.toInt() else 0xFFCDE7DD.toInt()
+        val pressedBorder = SahlUi.EMERALD_BRIGHT
+        val inkColor = if (dark) 0xFFF2F7F5.toInt() else 0xFF10241E.toInt()
+        val hintColor = if (dark) 0xFF7E9A90.toInt() else 0xFF668077.toInt()
 
         for (key in keys) {
             val isPressed = key in pressedSet && !isSwiping
@@ -696,21 +746,26 @@ internal class SahlKeyboardView(context: Context) : View(context) {
                     canvas.drawText(display, r.centerX(), baseY, spaceTextPaint)
                 }
                 else -> {
-                    labelPaint.color = when (key.kind) {
-                        KeyKind.LANG -> if (dark) SahlUi.GOLD_BRIGHT else SahlUi.EMERALD
-                        KeyKind.RAIL_EXPAND, KeyKind.RAIL_FLIP -> if (dark) SahlUi.GOLD_BRIGHT else SahlUi.EMERALD
+                    val activePaint = if (key.kind == KeyKind.NUMPAD || key.kind == KeyKind.LANG) {
+                        boldLabelPaint
+                    } else {
+                        labelPaint
+                    }
+                    activePaint.color = when (key.kind) {
+                        KeyKind.LANG -> if (dark) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD
+                        KeyKind.RAIL_EXPAND, KeyKind.RAIL_FLIP -> if (dark) SahlUi.EMERALD_BRIGHT else SahlUi.EMERALD
                         else -> inkColor
                     }
-                    labelPaint.textSize = when (key.kind) {
-                        KeyKind.NUMBER -> spF(15f)
+                    activePaint.textSize = when (key.kind) {
+                        KeyKind.NUMBER -> spF(15.5f)
                         KeyKind.NUMPAD -> spF(12.5f)
                         KeyKind.LANG -> spF(13f)
-                        KeyKind.PUNCT -> spF(17.5f)
+                        KeyKind.COMMA, KeyKind.PUNCT -> spF(19f)
                         KeyKind.RAIL_EXPAND, KeyKind.RAIL_FLIP -> spF(18f)
-                        else -> if (language == KeyboardLanguage.AR) spF(18f) else spF(17.5f)
+                        else -> if (language == KeyboardLanguage.AR) spF(20.5f) else spF(20f)
                     }
-                    val baseY = r.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
-                    canvas.drawText(key.label, r.centerX(), baseY, labelPaint)
+                    val baseY = r.centerY() - (activePaint.descent() + activePaint.ascent()) / 2f
+                    canvas.drawText(key.label, r.centerX(), baseY, activePaint)
 
                     // Subtle top-right corner hint for long-press variants
                     val hint = key.hint
@@ -781,7 +836,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
                 // Multi-touch rollover: commit existing non-swiping letter key immediately so fast two-thumb typing never drops a letter!
                 if (!isSwiping && !isSpaceTrackpad && !isBackspaceSwiping && variantPopup == null) {
                     val prevKey = primaryKey
-                    if (prevKey != null && (prevKey.kind == KeyKind.LETTER || prevKey.kind == KeyKind.NUMBER || prevKey.kind == KeyKind.PUNCT)) {
+                    if (prevKey != null && (prevKey.kind == KeyKind.LETTER || prevKey.kind == KeyKind.NUMBER || prevKey.kind == KeyKind.COMMA || prevKey.kind == KeyKind.PUNCT)) {
                         cancelRepeatAndTimers()
                         dismissPreview()
                         pressedKeys.remove(primaryPointerId)
@@ -793,7 +848,10 @@ internal class SahlKeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val pIdx = event.findPointerIndex(primaryPointerId)
                 if (pIdx >= 0) {
-                    handlePrimaryMove(event.getX(pIdx), event.getY(pIdx), event.rawX)
+                    val loc = IntArray(2)
+                    getLocationOnScreen(loc)
+                    val screenX = loc[0] + event.getX(pIdx)
+                    handlePrimaryMove(event.getX(pIdx), event.getY(pIdx), screenX)
                 }
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -848,7 +906,9 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         } else if (hit.kind == KeyKind.BACKSPACE) {
             backspaceAnchorX = x
             handler.postDelayed(longPressRunnable, 380L)
-        } else if (hit.kind == KeyKind.LETTER || hit.kind == KeyKind.NUMBER || hit.kind == KeyKind.PUNCT) {
+        } else if (hit.kind == KeyKind.LANG) {
+            handler.postDelayed(longPressRunnable, 420L)
+        } else if (hit.kind == KeyKind.LETTER || hit.kind == KeyKind.NUMBER || hit.kind == KeyKind.COMMA || hit.kind == KeyKind.PUNCT) {
             if (keyPreviewEnabled && !isSecondary) {
                 showPreview(hit)
             }
@@ -861,7 +921,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         }
 
         // Light tactile feedback on key press for instant responsiveness
-        if (hit.kind == KeyKind.LETTER || hit.kind == KeyKind.NUMBER || hit.kind == KeyKind.SPACE || hit.kind == KeyKind.ENTER || hit.kind == KeyKind.PUNCT) {
+        if (hit.kind == KeyKind.LETTER || hit.kind == KeyKind.NUMBER || hit.kind == KeyKind.SPACE || hit.kind == KeyKind.ENTER || hit.kind == KeyKind.COMMA || hit.kind == KeyKind.PUNCT) {
             triggerHaptic(light = true)
             playKeySound(hit.kind)
         }
@@ -935,7 +995,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         if (key.kind == KeyKind.LETTER && swipeTypingEnabled) {
             val distFromDown = hypot((x - primaryDownX).toDouble(), (y - primaryDownY).toDouble()).toFloat()
             val hovered = findKeyAt(x, y)
-            if (!isSwiping && distFromDown > dpF(22f) && hovered != null && hovered.kind == KeyKind.LETTER && hovered.id != key.id) {
+            if (!isSwiping && distFromDown > dpF(28f) && hovered != null && hovered.kind == KeyKind.LETTER && hovered.id != key.id) {
                 isSwiping = true
                 cancelRepeatAndTimers()
                 dismissPreview()
@@ -1045,7 +1105,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
     private fun commitKey(key: KeyModel) {
         when (key.kind) {
             KeyKind.LETTER, KeyKind.NUMBER -> listener?.onCharacter(key.label)
-            KeyKind.PUNCT -> listener?.onPunctuation(key.label)
+            KeyKind.COMMA, KeyKind.PUNCT -> listener?.onPunctuation(key.label)
             KeyKind.SHIFT -> {
                 triggerHaptic(light = true)
                 listener?.onShiftTap()
@@ -1137,7 +1197,7 @@ internal class SahlKeyboardView(context: Context) : View(context) {
         getLocationInWindow(loc)
         val popX = (loc[0] + key.rect.centerX() - popW / 2f).toInt()
             .coerceIn(dp(4f), (resources.displayMetrics.widthPixels - popW - dp(4f)).coerceAtLeast(dp(4f)))
-        val popY = (loc[1] + key.rect.top - popH - dp(6f)).toInt()
+        val popY = (loc[1] + key.rect.top - popH - dp(10f)).toInt()
 
         val popup = previewPopup
         runCatching {

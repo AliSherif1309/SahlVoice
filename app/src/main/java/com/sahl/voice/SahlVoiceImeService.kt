@@ -49,6 +49,7 @@ class SahlVoiceImeService : InputMethodService() {
     private var justAutoSpaced = false
     private var fieldContext = InputFieldContext.NORMAL
     private var showAiInKbTopBar = false
+    private var showToolsInKbTopBar = true
     private var incognito = false
     private var lastLoadedGlossary: String? = null
     private var lastUiLocaleTag: String? = null
@@ -99,6 +100,7 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var voiceEditPreview: TextView
     private lateinit var postInsertBar: LinearLayout
     private lateinit var myVoicePill: Button
+    private lateinit var langPill: Button
     private lateinit var modelPill: Button
     private lateinit var timer: TextView
     private lateinit var level: EqualizerView
@@ -132,8 +134,9 @@ class SahlVoiceImeService : InputMethodService() {
     private lateinit var kbQuickPhrasesBtn: ImageButton
     private lateinit var kbTextEditBtn: ImageButton
     private lateinit var kbSuggestionStrip: LinearLayout
+    private lateinit var kbToolsStrip: LinearLayout
     private lateinit var kbAiStrip: LinearLayout
-    private lateinit var kbSuggestionToggleBtn: Button
+    private lateinit var kbSuggestionToggleBtn: ImageButton
     private val kbSuggestionChips = mutableListOf<Button>()
     private lateinit var utilitiesRow: LinearLayout
     private lateinit var emojiGridHost: LinearLayout
@@ -362,7 +365,28 @@ class SahlVoiceImeService : InputMethodService() {
                 }
             }
         }
-        statusRow.addView(myVoicePill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)).apply { marginEnd = SahlUi.dp(ui, 6) })
+        statusRow.addView(myVoicePill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)).apply { marginEnd = SahlUi.dp(ui, 5) })
+        langPill = Button(ui).apply {
+            textSize = 11.5f
+            isAllCaps = false
+            minHeight = SahlUi.dp(ui, 30)
+            minimumHeight = SahlUi.dp(ui, 30)
+            minWidth = 0
+            minimumWidth = 0
+            val inset = SahlUi.dp(ui, 9)
+            setPaddingRelative(inset, 0, inset, 0)
+            backgroundTintList = null
+            setOnClickListener {
+                if (!recording && !busy) {
+                    val values = DictationLanguage.entries
+                    val next = values[(prefs.dictationLanguage.ordinal + 1) % values.size]
+                    prefs.dictationLanguage = next
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    refreshLangPill()
+                }
+            }
+        }
+        statusRow.addView(langPill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)).apply { marginEnd = SahlUi.dp(ui, 5) })
         modelPill = Button(ui).apply {
             textSize = 12f
             isAllCaps = false
@@ -381,14 +405,18 @@ class SahlVoiceImeService : InputMethodService() {
         }
         statusRow.addView(modelPill, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 30)))
         voiceContainer.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 6) })
-        livePreview = SahlUi.text(ui, "", 15f).apply {
+        livePreview = SahlUi.text(ui, "", 14.5f).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-            maxLines = 2
+            maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.START
+            background = SahlUi.subShape(ui, 12)
+            setPaddingRelative(SahlUi.dp(ui, 12), SahlUi.dp(ui, 8), SahlUi.dp(ui, 12), SahlUi.dp(ui, 8))
             visibility = View.GONE
         }
-        voiceContainer.addView(livePreview)
+        voiceContainer.addView(livePreview, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = SahlUi.dp(ui, 6)
+        })
         voiceEditPreview = SahlUi.text(ui, "", 12f).apply {
             gravity = Gravity.CENTER
             maxLines = 1
@@ -485,6 +513,7 @@ class SahlVoiceImeService : InputMethodService() {
         timer = SahlUi.text(ui, "", 13f).apply {
             gravity = Gravity.CENTER
             setTextColor(SahlUi.mutedInk(ui))
+            visibility = View.GONE
         }
         voiceContainer.addView(timer)
         retry = SahlUi.primaryButton(ui, getStringFromUi(R.string.retry)) { sendCached() }
@@ -605,6 +634,29 @@ class SahlVoiceImeService : InputMethodService() {
             SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
         }
     }
+    private fun refreshLangPill() {
+        if (!::langPill.isInitialized) return
+        val lang = prefs.dictationLanguage
+        langPill.text = getStringFromUi(
+            when (lang) {
+                DictationLanguage.AUTO -> R.string.lang_short_auto
+                DictationLanguage.AR_EG_EN -> R.string.lang_short_ar_eg_en
+                DictationLanguage.AR_EN -> R.string.lang_short_ar_en
+                DictationLanguage.AR_ONLY -> R.string.lang_short_ar_only
+                DictationLanguage.EN_ONLY -> R.string.lang_short_en_only
+            }
+        )
+        langPill.contentDescription = getStringFromUi(lang.label)
+        langPill.isEnabled = !recording && !busy
+        langPill.alpha = if (langPill.isEnabled) 1f else 0.6f
+        val isAuto = lang == DictationLanguage.AUTO
+        langPill.setTextColor(if (isAuto) SahlUi.EMERALD_BRIGHT else SahlUi.ink(ui))
+        langPill.background = if (isAuto) {
+            SahlUi.pillShape(0x2210B981, 0x4410B981, SahlUi.dp(ui, 1).coerceAtLeast(1))
+        } else {
+            SahlUi.pillShape(SahlUi.subSurface(ui), SahlUi.border(ui), SahlUi.dp(ui, 1).coerceAtLeast(1))
+        }
+    }
     private fun refreshModelPill() {
         val visible = prefs.providerMode != ProviderMode.GROQ_ONLY
         modelPill.visibility = if (visible) View.VISIBLE else View.GONE
@@ -670,10 +722,16 @@ class SahlVoiceImeService : InputMethodService() {
         retry.setText(if (awaitingSend) R.string.send_recording else R.string.retry)
         retry.visibility = if (!recording && !busy && !isReady && (cached != null || pendingTranscript != null) && !blocked) View.VISIBLE else View.GONE
         level.setActive(recording)
-        if (!recording) timer.text = ""
+        if (!recording) {
+            timer.text = ""
+            timer.visibility = View.GONE
+        } else {
+            timer.visibility = View.VISIBLE
+        }
         updateModes()
         refreshQuickActions()
         refreshMyVoicePill()
+        refreshLangPill()
         refreshModelPill()
         applyPanelMode()
     }
@@ -760,6 +818,9 @@ class SahlVoiceImeService : InputMethodService() {
                 (panelMode == ImePanelMode.NUMPAD && (fieldContext == InputFieldContext.NUMERIC || fieldContext == InputFieldContext.PHONE))
             utilitiesRow.visibility = if (hideUtilities) View.GONE else View.VISIBLE
         }
+        inputRoot?.setBackgroundColor(
+            if (panelMode == ImePanelMode.KEYBOARD) kbBgColor() else SahlUi.surface(ui)
+        )
         if (::micReturnBtn.isInitialized) {
             micReturnBtn.visibility = if (panelMode == ImePanelMode.VOICE) View.GONE else View.VISIBLE
         }
@@ -973,8 +1034,9 @@ class SahlVoiceImeService : InputMethodService() {
         }
     }
 
-    private fun kbSurfaceColor() = if (SahlUi.dark(ui)) 0xFF0E2A22.toInt() else SahlUi.subSurface(ui)
-    private fun kbBorderColor() = if (SahlUi.dark(ui)) 0xFF133128.toInt() else SahlUi.border(ui)
+    private fun kbSurfaceColor() = if (SahlUi.dark(ui)) 0xFF1A2522.toInt() else 0xFFFFFFFF.toInt()
+    private fun kbBorderColor() = if (SahlUi.dark(ui)) 0x16FFFFFF else 0x14000000
+    private fun kbBgColor() = if (SahlUi.dark(ui)) 0xFF0B1110.toInt() else 0xFFE6ECEA.toInt()
 
     private fun kbKeyDrawable(fillColor: Int = kbSurfaceColor(), strokeColor: Int = kbBorderColor(), radiusDp: Int = 8) =
         android.graphics.drawable.GradientDrawable().apply {
@@ -987,21 +1049,23 @@ class SahlVoiceImeService : InputMethodService() {
         val container = LinearLayout(ui).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(SahlUi.dp(ui, 3), SahlUi.dp(ui, 1), SahlUi.dp(ui, 3), SahlUi.dp(ui, 1))
+            setBackgroundColor(kbBgColor())
+            setPadding(SahlUi.dp(ui, 3), SahlUi.dp(ui, 2), SahlUi.dp(ui, 3), SahlUi.dp(ui, 2))
         }
         val topBar = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(SahlUi.dp(ui, 3), 0, SahlUi.dp(ui, 3), 0)
+            setPadding(SahlUi.dp(ui, 4), SahlUi.dp(ui, 2), SahlUi.dp(ui, 4), SahlUi.dp(ui, 2))
         }
+        val barH = SahlUi.dp(ui, 38)
         val micBtn = SahlUi.icon(ui, R.drawable.ic_mic, R.string.panel_voice) {
             switchPanel(ImePanelMode.VOICE)
         }.apply {
             imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-            background = kbKeyDrawable(SahlUi.EMERALD, SahlUi.BORDER_EMERALD, 10)
-            minimumWidth = SahlUi.dp(ui, 34)
+            background = SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 10))
+            minimumWidth = SahlUi.dp(ui, 36)
             minimumHeight = SahlUi.dp(ui, 34)
-            setPadding(SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6), SahlUi.dp(ui, 6))
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
             setOnLongClickListener {
                 if (!recording && !busy && !blocked) {
                     switchPanel(ImePanelMode.VOICE)
@@ -1011,26 +1075,30 @@ class SahlVoiceImeService : InputMethodService() {
                 } else false
             }
         }
-        topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 34), SahlUi.dp(ui, 34)).apply {
-            marginEnd = SahlUi.dp(ui, 4)
+        topBar.addView(micBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 36), SahlUi.dp(ui, 34)).apply {
+            marginEnd = SahlUi.dp(ui, 6)
         })
+
+        val centerHost = FrameLayout(ui)
         kbSuggestionStrip = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         kbSuggestionChips.clear()
+        val dividerColor = if (SahlUi.dark(ui)) 0x22FFFFFF else 0x1A000000
         repeat(3) { idx ->
             val chip = Button(ui).apply {
                 text = ""
                 isAllCaps = false
-                textSize = 12f
+                textSize = 14.5f
                 maxLines = 1
+                isSingleLine = true
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(SahlUi.ink(ui))
-                background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+                background = null
                 backgroundTintList = null
-                minHeight = SahlUi.dp(ui, 32)
-                minimumHeight = SahlUi.dp(ui, 32)
+                minHeight = barH
+                minimumHeight = barH
                 minWidth = 0
                 minimumWidth = 0
                 setPaddingRelative(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
@@ -1040,11 +1108,81 @@ class SahlVoiceImeService : InputMethodService() {
                 }
             }
             kbSuggestionChips.add(chip)
-            kbSuggestionStrip.addView(chip, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 32), 1f).apply {
-                if (idx < 2) marginEnd = SahlUi.dp(ui, 4)
-            })
+            kbSuggestionStrip.addView(chip, LinearLayout.LayoutParams(0, barH, 1f))
+            if (idx < 2) {
+                kbSuggestionStrip.addView(
+                    View(ui).apply { setBackgroundColor(dividerColor) },
+                    LinearLayout.LayoutParams(SahlUi.dp(ui, 1).coerceAtLeast(1), SahlUi.dp(ui, 18))
+                )
+            }
         }
-        topBar.addView(kbSuggestionStrip, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 32), 1f))
+        centerHost.addView(kbSuggestionStrip, FrameLayout.LayoutParams(-1, barH))
+
+        kbToolsStrip = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val toolIconTint = if (SahlUi.dark(ui)) 0xFFD2E2DC.toInt() else 0xFF28423A.toInt()
+        val kbToolAiBtn = Button(ui).apply {
+            text = "✨"
+            isAllCaps = false
+            textSize = 15f
+            background = null
+            backgroundTintList = null
+            contentDescription = getStringFromUi(R.string.kb_toggle_ai)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = barH
+            minimumHeight = barH
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                showAiInKbTopBar = true
+                showToolsInKbTopBar = false
+                performKeyHaptic()
+                syncKbTopBarMode()
+            }
+        }
+        kbTextEditBtn = SahlUi.icon(ui, R.drawable.ic_cursor_edit, R.string.panel_text_edit) {
+            switchPanel(ImePanelMode.TEXT_EDIT)
+        }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = 0
+            minimumHeight = barH
+            imageTintList = android.content.res.ColorStateList.valueOf(toolIconTint)
+        }
+        kbQuickPhrasesBtn = SahlUi.icon(ui, R.drawable.ic_goodness_phrases, R.string.panel_quick_phrases) {
+            switchPanel(ImePanelMode.QUICK_PHRASES)
+        }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = 0
+            minimumHeight = barH
+            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.GOLD_BRIGHT)
+            visibility = if (prefs.quickGoodnessPhrases) View.VISIBLE else View.GONE
+        }
+        val kbClipboardBtn = SahlUi.icon(ui, R.drawable.ic_clipboard, R.string.panel_clipboard) {
+            switchPanel(ImePanelMode.CLIPBOARD)
+        }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = 0
+            minimumHeight = barH
+            imageTintList = android.content.res.ColorStateList.valueOf(toolIconTint)
+        }
+        val kbSettingsBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.open_setup) { openSetup() }.apply {
+            background = null
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = 0
+            minimumHeight = barH
+            imageTintList = android.content.res.ColorStateList.valueOf(toolIconTint)
+        }
+        kbToolsStrip.addView(kbToolAiBtn, LinearLayout.LayoutParams(0, barH, 1f))
+        kbToolsStrip.addView(kbTextEditBtn, LinearLayout.LayoutParams(0, barH, 1f))
+        kbToolsStrip.addView(kbQuickPhrasesBtn, LinearLayout.LayoutParams(0, barH, 1f))
+        kbToolsStrip.addView(kbClipboardBtn, LinearLayout.LayoutParams(0, barH, 1f))
+        kbToolsStrip.addView(kbSettingsBtn, LinearLayout.LayoutParams(0, barH, 1f))
+        centerHost.addView(kbToolsStrip, FrameLayout.LayoutParams(-1, barH))
 
         kbAiStrip = LinearLayout(ui).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1052,13 +1190,16 @@ class SahlVoiceImeService : InputMethodService() {
             visibility = View.GONE
         }
         keyboardAiButtons.clear()
-        val kbActions = listOf(AiQuickAction.FIX, AiQuickAction.SHORTEN, AiQuickAction.TRANSLATE)
+        val kbActions = listOf(AiQuickAction.FIX, AiQuickAction.SHORTEN, AiQuickAction.BULLETS, AiQuickAction.TRANSLATE)
         kbActions.forEachIndexed { idx, action ->
             val chip = Button(ui).apply {
                 text = getStringFromUi(action.labelRes)
                 isAllCaps = false
-                textSize = 11.5f
+                textSize = 12.5f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
+                maxLines = 1
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(SahlUi.ink(ui))
                 background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
                 backgroundTintList = null
@@ -1066,7 +1207,7 @@ class SahlVoiceImeService : InputMethodService() {
                 minimumHeight = SahlUi.dp(ui, 32)
                 minWidth = 0
                 minimumWidth = 0
-                setPaddingRelative(SahlUi.dp(ui, 5), 0, SahlUi.dp(ui, 5), 0)
+                setPaddingRelative(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
                 setOnClickListener { runAiQuickAction(action) }
             }
             keyboardAiButtons.add(chip)
@@ -1074,77 +1215,30 @@ class SahlVoiceImeService : InputMethodService() {
                 if (idx < kbActions.lastIndex) marginEnd = SahlUi.dp(ui, 4)
             })
         }
-        topBar.addView(kbAiStrip, LinearLayout.LayoutParams(0, SahlUi.dp(ui, 32), 1f))
+        centerHost.addView(kbAiStrip, FrameLayout.LayoutParams(-1, barH))
+        topBar.addView(centerHost, LinearLayout.LayoutParams(0, barH, 1f))
 
-        kbSuggestionToggleBtn = Button(ui).apply {
-            text = getStringFromUi(R.string.kb_toggle_ai)
-            isAllCaps = false
-            textSize = 11f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(SahlUi.GOLD_BRIGHT)
-            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
-            backgroundTintList = null
-            minHeight = SahlUi.dp(ui, 32)
-            minimumHeight = SahlUi.dp(ui, 32)
-            minWidth = 0
-            minimumWidth = 0
-            setPaddingRelative(SahlUi.dp(ui, 6), 0, SahlUi.dp(ui, 6), 0)
-            setOnClickListener {
-                showAiInKbTopBar = !showAiInKbTopBar
-                performKeyHaptic()
-                syncKbTopBarMode()
+        kbSuggestionToggleBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.kb_tools_toggle) {
+            if (showAiInKbTopBar) {
+                showAiInKbTopBar = false
+                showToolsInKbTopBar = false
+            } else {
+                showToolsInKbTopBar = !showToolsInKbTopBar
             }
-        }
-        topBar.addView(kbSuggestionToggleBtn, LinearLayout.LayoutParams(-2, SahlUi.dp(ui, 32)).apply {
-            marginStart = SahlUi.dp(ui, 4)
-        })
-        kbTextEditBtn = SahlUi.icon(ui, R.drawable.ic_cursor_edit, R.string.panel_text_edit) {
-            switchPanel(ImePanelMode.TEXT_EDIT)
+            performKeyHaptic()
+            syncKbTopBarMode()
         }.apply {
-            background = null
-            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
-            minimumWidth = SahlUi.dp(ui, 28)
-            minimumHeight = SahlUi.dp(ui, 32)
+            background = kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+            setPadding(SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7), SahlUi.dp(ui, 7))
+            minimumWidth = SahlUi.dp(ui, 34)
+            minimumHeight = SahlUi.dp(ui, 34)
             imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
         }
-        topBar.addView(kbTextEditBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 28), SahlUi.dp(ui, 32)).apply {
-            marginStart = SahlUi.dp(ui, 2)
+        topBar.addView(kbSuggestionToggleBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 34), SahlUi.dp(ui, 34)).apply {
+            marginStart = SahlUi.dp(ui, 6)
         })
-        kbQuickPhrasesBtn = SahlUi.icon(ui, R.drawable.ic_goodness_phrases, R.string.panel_quick_phrases) {
-            switchPanel(ImePanelMode.QUICK_PHRASES)
-        }.apply {
-            background = null
-            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
-            minimumWidth = SahlUi.dp(ui, 28)
-            minimumHeight = SahlUi.dp(ui, 32)
-            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.GOLD_BRIGHT)
-            visibility = if (prefs.quickGoodnessPhrases) View.VISIBLE else View.GONE
-        }
-        topBar.addView(kbQuickPhrasesBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 28), SahlUi.dp(ui, 32)).apply {
-            marginStart = SahlUi.dp(ui, 1)
-        })
-        val kbClipboardBtn = SahlUi.icon(ui, R.drawable.ic_clipboard, R.string.panel_clipboard) {
-            switchPanel(ImePanelMode.CLIPBOARD)
-        }.apply {
-            background = null
-            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
-            minimumWidth = SahlUi.dp(ui, 28)
-            minimumHeight = SahlUi.dp(ui, 32)
-            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
-        }
-        topBar.addView(kbClipboardBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 28), SahlUi.dp(ui, 32)).apply {
-            marginStart = SahlUi.dp(ui, 1)
-        })
-        val kbSettingsBtn = SahlUi.icon(ui, R.drawable.ic_settings, R.string.open_setup) { openSetup() }.apply {
-            background = null
-            setPadding(SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5), SahlUi.dp(ui, 5))
-            minimumWidth = SahlUi.dp(ui, 28)
-            minimumHeight = SahlUi.dp(ui, 32)
-            imageTintList = android.content.res.ColorStateList.valueOf(SahlUi.mutedInk(ui))
-        }
-        topBar.addView(kbSettingsBtn, LinearLayout.LayoutParams(SahlUi.dp(ui, 28), SahlUi.dp(ui, 32)))
         syncKbTopBarMode()
-        container.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(ui, 3) })
+        container.addView(topBar, LinearLayout.LayoutParams(-1, SahlUi.dp(ui, 42)).apply { bottomMargin = SahlUi.dp(ui, 2) })
 
         keyboardStatusHint = SahlUi.text(ui, "", 11.5f).apply {
             gravity = Gravity.CENTER
@@ -1179,6 +1273,9 @@ class SahlVoiceImeService : InputMethodService() {
                     refreshAutoShift()
                     syncKeyboardViewConfig()
                     refreshKeyboardSuggestions()
+                }
+                override fun onSwitchImePicker() {
+                    getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
                 }
                 override fun onNumpadToggle() = switchPanel(ImePanelMode.NUMPAD)
                 override fun onEmojiToggle() = switchPanel(ImePanelMode.EMOJI)
@@ -2171,14 +2268,23 @@ class SahlVoiceImeService : InputMethodService() {
 
     private fun syncKbTopBarMode() {
         if (!::kbSuggestionStrip.isInitialized || !::kbAiStrip.isInitialized || !::kbSuggestionToggleBtn.isInitialized) return
-        kbSuggestionStrip.visibility = if (showAiInKbTopBar) View.GONE else View.VISIBLE
-        kbAiStrip.visibility = if (showAiInKbTopBar) View.VISIBLE else View.GONE
-        kbSuggestionToggleBtn.background = if (showAiInKbTopBar) {
-            kbKeyDrawable(SahlUi.EMERALD, SahlUi.BORDER_EMERALD, 8)
-        } else {
-            kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 8)
+        val showTools = !showAiInKbTopBar && showToolsInKbTopBar
+        kbSuggestionStrip.visibility = if (!showAiInKbTopBar && !showTools) View.VISIBLE else View.GONE
+        if (::kbToolsStrip.isInitialized) {
+            kbToolsStrip.visibility = if (showTools) View.VISIBLE else View.GONE
         }
-        if (!showAiInKbTopBar) refreshKeyboardSuggestions()
+        kbAiStrip.visibility = if (showAiInKbTopBar) View.VISIBLE else View.GONE
+        kbSuggestionToggleBtn.setImageResource(
+            if (showAiInKbTopBar || showTools) R.drawable.ic_cancel else R.drawable.ic_settings
+        )
+        kbSuggestionToggleBtn.background = if (showAiInKbTopBar) {
+            SahlUi.shape(SahlUi.EMERALD, SahlUi.dpF(ui, 10))
+        } else {
+            kbKeyDrawable(kbSurfaceColor(), kbBorderColor(), 10)
+        }
+        kbSuggestionToggleBtn.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (showAiInKbTopBar) android.graphics.Color.WHITE else SahlUi.mutedInk(ui)
+        )
     }
 
     private fun bindSuggestionChip(chip: Button, label: String?, payload: SuggestionPayload?, highlight: Boolean = false) {
@@ -2189,19 +2295,27 @@ class SahlVoiceImeService : InputMethodService() {
             chip.alpha = 0.3f
             chip.setTextColor(SahlUi.mutedInk(ui))
             chip.typeface = android.graphics.Typeface.DEFAULT
-            chip.background = SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
+            chip.background = null
         } else {
             chip.text = label
             chip.tag = payload
             chip.isEnabled = true
             chip.alpha = 1f
-            chip.setTextColor(if (highlight) SahlUi.DEEP_EMERALD else SahlUi.ink(ui))
+            chip.setTextColor(
+                when {
+                    highlight && SahlUi.dark(ui) -> SahlUi.GOLD_BRIGHT
+                    highlight -> SahlUi.DEEP_EMERALD
+                    else -> SahlUi.ink(ui)
+                }
+            )
             chip.typeface = if (highlight) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
             chip.background = if (highlight) {
-                SahlUi.pillShape(SahlUi.GOLD_BRIGHT, SahlUi.GOLD_BRIGHT, SahlUi.dp(ui, 1).coerceAtLeast(1))
-            } else {
-                SahlUi.pillShape(kbSurfaceColor(), kbBorderColor(), SahlUi.dp(ui, 1).coerceAtLeast(1))
-            }
+                SahlUi.pillShape(
+                    if (SahlUi.dark(ui)) 0x26D4A359 else 0x33D4A359,
+                    if (SahlUi.dark(ui)) 0x55D4A359 else 0x55D4A359,
+                    SahlUi.dp(ui, 1).coerceAtLeast(1)
+                )
+            } else null
         }
     }
 
@@ -2210,12 +2324,16 @@ class SahlVoiceImeService : InputMethodService() {
         if (showAiInKbTopBar) return
         if (blocked) {
             kbSuggestionChips.forEach { bindSuggestionChip(it, null, null) }
+            showToolsInKbTopBar = true
+            syncKbTopBarMode()
             return
         }
 
         // 1. Priority: Restore deleted word(s) after swipe-backspace
         val restored = lastDeletedWord
         if (!restored.isNullOrBlank()) {
+            showToolsInKbTopBar = false
+            syncKbTopBarMode()
             val preview = restored.take(16) + if (restored.length > 16) "…" else ""
             bindSuggestionChip(
                 kbSuggestionChips[0],
@@ -2229,6 +2347,8 @@ class SahlVoiceImeService : InputMethodService() {
 
         // 2. Priority: Alternative glide/swipe candidates right after a swipe
         if (lastSwipedWord != null && swipeAlternatives.size > 1) {
+            showToolsInKbTopBar = false
+            syncKbTopBarMode()
             val alts = swipeAlternatives.filterNot { it == lastSwipedWord }.take(3)
             kbSuggestionChips.forEachIndexed { idx, chip ->
                 val alt = alts.getOrNull(idx)
@@ -2250,6 +2370,8 @@ class SahlVoiceImeService : InputMethodService() {
             current.isEmpty() &&
             revert == null
         if (clipIsFresh && freshClip != null) {
+            showToolsInKbTopBar = false
+            syncKbTopBarMode()
             val preview = freshClip.replace('\n', ' ').trim().let {
                 if (it.length > 18) it.take(18) + "…" else it
             }
@@ -2266,6 +2388,12 @@ class SahlVoiceImeService : InputMethodService() {
             }
             return
         }
+
+        // Auto-switch between spacious Suggestions strip (when typing/reverting) and Tools strip (when idle)
+        val hasActiveInput = current.isNotEmpty() || revert != null
+        showToolsInKbTopBar = !hasActiveInput
+        syncKbTopBarMode()
+        if (!hasActiveInput) return
 
         val activeLang = keyboardLanguage
         val gen = ++suggestionGen
@@ -2855,7 +2983,7 @@ class SahlVoiceImeService : InputMethodService() {
         val glossary = prefs.glossary
         val myVoice = prefs.myVoiceOnly
         val voiceEditSource = editSourceText
-        val autoStopMs = if (prefs.autoStopOnSilence) 1_800L else 0L
+        val autoStopMs = if (prefs.autoStopOnSilence) 2_400L else 0L
 
         liveActive = true
         try {
@@ -2872,6 +3000,14 @@ class SahlVoiceImeService : InputMethodService() {
                 }
 
                 override fun onAmplitude(level: Int) = Unit
+
+                override fun onSilenceProgress(fraction: Float) {
+                    handler.post {
+                        if (recording && liveActive && token == generation && ::stageHalo.isInitialized) {
+                            stageHalo.setSilenceProgress(fraction)
+                        }
+                    }
+                }
 
                 override fun onSilenceTimeout() {
                     handler.post {
@@ -3036,7 +3172,14 @@ class SahlVoiceImeService : InputMethodService() {
             val response = runCatching {
                 val geminiKey = if (providerMode != ProviderMode.GROQ_ONLY) prefs.apiKey() else ""
                 val referenceAudio = if (myVoiceOnly) voiceProfile.loadBytes() else null
-                val liveOutcome = runCatching { session.finishAndAwait() }
+                val previewSnap = if (::livePreview.isInitialized) livePreview.text?.toString().orEmpty() else ""
+                val fastWait = voiceEditSource == null &&
+                    previewSnap.isNotBlank() &&
+                    prefs.deepPolishArabicChat &&
+                    previewSnap.any { it.code in 0x0600..0x06FF }
+                val liveOutcome = runCatching {
+                    if (fastWait) session.finishAndAwait(timeoutMs = 1_100L) else session.finishAndAwait()
+                }
                 val rawTranscript = liveOutcome.getOrElse { error ->
                     if (error == VoiceError.EmptyTranscript && !liveHeardSpeech) throw error
                     // Fall back to batch Gemini / Groq using the locally saved WAV file
@@ -3388,14 +3531,30 @@ class SahlVoiceImeService : InputMethodService() {
                     pendingEdited = edited
                     dictationState = ImeDictationStateMachine.next(dictationState, ImeDictationEvent.TRANSCRIPT_READY)
                     if (ImeDictationStateMachine.shouldAutoInsert(prefs.autoInsertAfterPolish, dictationState)) {
-                        insertTranscript(connection, polished, edited, autoInserted = true)
                         when (cmdResult.command) {
-                            SpokenCommand.NEWLINE -> connection.commitText("\n", 1)
-                            SpokenCommand.SCRATCH_LAST -> deleteWholeWord()
-                            SpokenCommand.SEND -> handleSmartEnter()
-                            null -> Unit
+                            SpokenCommand.SCRATCH_LAST -> {
+                                if (finalText.isBlank()) {
+                                    deleteWholeWord()
+                                } else {
+                                    insertTranscript(connection, polished, edited, autoInserted = true)
+                                    showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
+                                }
+                            }
+                            SpokenCommand.NEWLINE -> {
+                                insertTranscript(connection, polished, edited, autoInserted = true)
+                                connection.commitText("\n", 1)
+                                showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
+                            }
+                            SpokenCommand.SEND -> {
+                                insertTranscript(connection, polished, edited, autoInserted = true)
+                                handleSmartEnter()
+                                showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
+                            }
+                            null -> {
+                                insertTranscript(connection, polished, edited, autoInserted = true)
+                                showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
+                            }
                         }
-                        showPostInsertBar(finalText, rawTranscript.takeIf { it.isNotBlank() })
                     } else {
                         if (::livePreview.isInitialized) {
                             livePreview.text = polished.text

@@ -28,14 +28,17 @@ internal const val ANTI_REPLY_GUARD =
 
 private const val NATURAL_CHAT_STYLE_RULE =
     "Natural Chat Style (WhatsApp / Casual Dialect): " +
-        "Keep spoken Arabic dialect (Egyptian, Gulf, or Levantine — العامية) 100% natural — " +
-        "NEVER formalize colloquial words into Modern Standard Arabic (MSA): " +
+        "Keep spoken Arabic dialect (العامية بمختلف اللهجات: المصرية، الخليجية/السعودية، الشامية، العراقية، السودانية، المغاربية) " +
+        "AND Modern Standard Arabic (الفصحى) 100% faithful to the speaker — " +
+        "match the EXACT dialect the speaker actually speaks: NEVER convert Gulf, Levantine, Iraqi, Sudanese, Maghrebi, or MSA into Egyptian, " +
+        "and NEVER formalize colloquial words into stiff Modern Standard Arabic (MSA): " +
         "keep معاها (NOT معها), قولها (NOT قل لها), ليا (NOT ليّ), معرفش (NOT ما أعرفش), " +
         "تحولهالي (NOT تحولها لي), and natural انت. " +
         "Preserve colloquial verb prefixes, negation, and everyday dialect words exactly as spoken: " +
-        "بـ (بقولك، بعمل، بشتغل), هـ (هروح، هكلمك، هبعتلك), مـ...ـش (مفيش، مقدرتش، مروحتش، مشفتوش), " +
-        "عايز، عشان، إزاي، دلوقتي، لسه، مش، كده، برضو، معلش، طب، بص، خلاص، ماشي، أيوة، فين، إمتى، ليه، إيه، مين " +
-        "(and Gulf/Levantine like شلونك، وش، أبغى، الحين، شو، بدي، هيك، كتير). " +
+        "Egyptian: بـ (بقولك، بعمل، بشتغل), هـ (هروح، هكلمك، هبعتلك), مـ...ـش (مفيش، مقدرتش، مروحتش، مشفتوش), " +
+        "عايز، عشان، إزاي، دلوقتي، لسه، مش، كده، برضو، معلش، طب، بص، خلاص، ماشي، أيوة، فين، إمتى، ليه، إيه، مين; " +
+        "Gulf/Saudi: أبغى، أبي، الحين، وش، إيش، شلونك، زين، كذا، مرة، يعطيك العافية; " +
+        "Levantine: بدي، هلق، شو، كيفك، هيك، كتير، منيح، مشان. " +
         "Egyptian phonology-to-spelling rule: when ق is pronounced as a glottal stop, ALWAYS spell it with ق " +
         "(دلوقتي، أقول، دقيقة، وقت، فعلا، تقرير، قوي، قريب); when ج is pronounced as hard g, ALWAYS spell it with ج (جاي، حاجة، جديد، جميل، راجل). " +
         "Keep clean casual readability: write إن شاء الله (not انشاء الله), distinguish feminine ة vs pronoun ه (حاجة، دقيقة، مشكلة vs بيته، معاه، قاله), " +
@@ -46,12 +49,12 @@ private const val NATURAL_CHAT_STYLE_RULE =
         "Calibration example: \"بقولك إيه، انت فين دلوقتي؟ معلش معرفش أوصل بدري عشان الزحمة، هكلمك أول ما أخلص إن شاء الله\""
 
 private const val CHAT_BASE_AUDIO_PROMPT =
-    "Faithfully transcribe the exact spoken words in natural Egyptian Arabic, other Arabic, or English, " +
-        "preserving Arabic-English code-switching. Listen carefully to colloquial Arabic (العامية — especially Egyptian, Gulf, and Levantine): " +
-        "transcribe the exact dialect words actually spoken rather than substituting Modern Standard Arabic equivalents or phonetically similar MSA words. " +
-        "Preserve the speaker's natural dialect (e.g. Egyptian Arabic)—" +
-        "NEVER convert casual chat into stiff Modern Standard Arabic (MSA). Never replace a spoken word, proper noun, or kinship term " +
-        "with a more common word, idiom, or phrase. Preserve the original meaning and spoken terms."
+    "Faithfully transcribe the exact spoken words in Egyptian Arabic, other Arabic, or English " +
+        "(ALL dialects — العامية بمختلف اللهجات: المصرية، الخليجية/السعودية، الشامية، العراقية، السودانية، المغاربية — as well as Modern Standard Arabic / الفصحى), " +
+        "preserving seamless Arabic-English code-switching. Preserve the speaker's natural dialect — match the EXACT dialect the speaker actually speaks: " +
+        "NEVER convert Gulf/Levantine/MSA into Egyptian, and NEVER convert colloquial Arabic into stiff Modern Standard Arabic (MSA). " +
+        "Never replace a spoken word, proper noun, or kinship term with a more common word, idiom, or phrase. " +
+        "Preserve the original meaning and spoken terms."
 
 enum class DictationMode(val label: Int, val prompt: String) {
     CHAT(
@@ -61,14 +64,14 @@ enum class DictationMode(val label: Int, val prompt: String) {
     FORMAL(
         R.string.formal,
         "Transcribe and polish the audio into concise professional Arabic or English matching the spoken language, ready for work emails and formal messages. " +
-            "If the speaker uses colloquial Arabic (العامية — e.g. Egyptian, Gulf, or Levantine), accurately understand the colloquial idioms and intent, " +
-            "then express the exact same meaning in clear, concise Modern Standard Arabic (الفصحى) without dropping details. " +
-            "Preserve the meaning. " + ARABIC_FORMAL_PROOFREADING_RULE
+            "If the speaker uses colloquial Arabic (العامية بمختلف اللهجات: المصرية، الخليجية/السعودية، الشامية، العراقية، السودانية، المغاربية), " +
+            "accurately understand the colloquial idioms and intent, then express the exact same meaning in clear, concise Modern Standard Arabic (الفصحى) without dropping details. " +
+            "Preserve the meaning and any Arabic-English code-switching terms. " + ARABIC_FORMAL_PROOFREADING_RULE
     ),
     TRANSLATE(
         R.string.translate,
         "Translate the audio bidirectionally: Arabic speech becomes natural idiomatic English; English speech becomes natural clear Arabic. " +
-            "If the speaker uses colloquial Arabic (العامية — e.g. Egyptian, Gulf, or Levantine) or Arabic-English code-switching, " +
+            "If the speaker uses colloquial Arabic (العامية بمختلف اللهجات: المصرية، الخليجية/السعودية، الشامية، العراقية، السودانية، المغاربية) or Arabic-English code-switching, " +
             "accurately capture the colloquial idioms and real intent and translate into natural idiomatic English (not stiff literal translation). " +
             "For mixed speech use the opposite of the dominant language. Preserve meaning."
     );

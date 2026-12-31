@@ -134,7 +134,6 @@ internal object KeyboardLayouts {
         "و" to listOf("ؤ"),
         "ت" to listOf("ة"),
         "ل" to listOf("لا", "لأ", "لإ", "لآ"),
-        "ك" to listOf("گ", "ک"),
         "ذ" to listOf("ّ", "َ", "ُ", "ِ", "ْ", "ً", "ٌ", "ٍ"),
         "لا" to listOf("لأ", "لإ", "لآ"),
         // English numbers (top row) & symbols / accents

@@ -27,8 +27,8 @@ class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openCo
             else -> null
         }
         val styleAnchor = if (translating) "" else when (dictationLanguage) {
-            DictationLanguage.AR_EG_EN, DictationLanguage.AR_ONLY -> EGYPTIAN_STYLE_ANCHOR
-            DictationLanguage.AR_EN -> GENERAL_ARABIC_STYLE_ANCHOR
+            DictationLanguage.AR_EG_EN -> EGYPTIAN_STYLE_ANCHOR
+            DictationLanguage.AR_ONLY, DictationLanguage.AR_EN -> PAN_DIALECT_ARABIC_STYLE_ANCHOR
             DictationLanguage.AUTO, DictationLanguage.EN_ONLY -> ""
         }
         val boundary = "SahlVoice-${UUID.randomUUID()}"
@@ -129,7 +129,8 @@ class GroqVoiceClient(private val open: (URL) -> HttpURLConnection = { it.openCo
         private const val API = "https://api.groq.com/openai/v1"
         internal const val EGYPTIAN_STYLE_ANCHOR =
             "كلام بالعامية المصرية طبيعي: إزيك عامل إيه؟ دلوقتي إن شاء الله، عشان، معلش، مفيش مشكلة"
-        internal const val GENERAL_ARABIC_STYLE_ANCHOR =
-            "كلام عربي طبيعي: إن شاء الله، أخبارك إيه؟"
+        internal const val PAN_DIALECT_ARABIC_STYLE_ANCHOR =
+            "كلام عربي طبيعي بكل اللهجات: إزيك عامل إيه؟ شلونك وش أخبارك؟ شو كيفك؟ دلوقتي الحين هلق إن شاء الله، عشان، أبغى، بدي، معلش"
+        internal const val GENERAL_ARABIC_STYLE_ANCHOR = PAN_DIALECT_ARABIC_STYLE_ANCHOR
     }
 }

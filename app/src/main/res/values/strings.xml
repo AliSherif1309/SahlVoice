@@ -132,11 +132,16 @@
     <string name="auto_stop_silence">Auto-stop on silence</string>
     <string name="smart_transcription">Smart cleanup and punctuation</string>
     <string name="dictation_language">Dictation language</string>
-    <string name="lang_auto">Auto (Arabic and English)</string>
+    <string name="lang_auto">Auto (All Arabic dialects + English)</string>
     <string name="lang_ar_eg_en">Egyptian Arabic + English</string>
     <string name="lang_ar_en">Arabic + English</string>
-    <string name="lang_ar_only">Arabic only</string>
+    <string name="lang_ar_only">Arabic only (All dialects &amp; MSA)</string>
     <string name="lang_en_only">English only</string>
+    <string name="lang_short_auto">Auto</string>
+    <string name="lang_short_ar_eg_en">EG+EN</string>
+    <string name="lang_short_ar_en">AR+EN</string>
+    <string name="lang_short_ar_only">AR</string>
+    <string name="lang_short_en_only">EN</string>
     <string name="polishing">Polishing...</string>
     <string name="translating">Translating...</string>
     <string name="tap_to_insert">Tap arrow to insert</string>
@@ -289,4 +294,7 @@
     <string name="haptic_feedback_desc">Tactile feedback when tapping keys</string>
     <string name="keypress_sound">Keypress sound</string>
     <string name="keypress_sound_desc">Play a subtle click sound when typing</string>
+    <string name="kb_tools_toggle">Keyboard tools</string>
+    <string name="kb_switch_ime_picker">Choose keyboard</string>
+    <string name="sandbox_clear">Clear text</string>
 </resources>
