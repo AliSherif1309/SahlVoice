@@ -125,10 +125,13 @@ class MainActivity : Activity() {
         page.addView(headerRow)
 
         result = SahlUi.text(this, "", 13.5f).apply {
-            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            setTextColor(SahlUi.ink(this@MainActivity))
+            background = SahlUi.subShape(this@MainActivity, 12)
+            setPaddingRelative(SahlUi.dp(this@MainActivity, 12), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 12), SahlUi.dp(this@MainActivity, 8))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
         }
-        page.addView(result)
+        page.addView(result, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 10) })
 
         val studioTab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val enginesTab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -169,20 +172,22 @@ class MainActivity : Activity() {
         studioTab.addView(myVoiceCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 14) })
 
         cardIn(studioTab, R.string.sandbox_title) { box ->
-            val sandbox = EditText(this).apply {
-                hint = getString(R.string.sandbox_hint)
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                minLines = 3
+            val sandbox = SahlUi.inputField(this, getString(R.string.sandbox_hint), multiline = true, minLinesCount = 3).apply {
                 maxLines = 6
-                gravity = Gravity.TOP or Gravity.START
-                setTextColor(SahlUi.ink(this@MainActivity))
-                setHintTextColor(SahlUi.mutedInk(this@MainActivity))
-                background = SahlUi.subShape(this@MainActivity, 12)
-                val pad = SahlUi.dp(this@MainActivity, 12)
-                setPadding(pad, pad, pad, pad)
-                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             }
             box.addView(sandbox, LinearLayout.LayoutParams(-1, -2))
+            val clearRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            clearRow.addView(SahlUi.button(this, getString(R.string.sandbox_clear)) {
+                sandbox.text.clear()
+            }.apply {
+                minHeight = SahlUi.dp(this@MainActivity, 36)
+                minimumHeight = SahlUi.dp(this@MainActivity, 36)
+                textSize = 12.5f
+            })
+            box.addView(clearRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 8) })
         }
 
         cardIn(studioTab, R.string.setup) { box ->
@@ -194,109 +199,6 @@ class MainActivity : Activity() {
             box.addView(enabled, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
             box.addView(active, LinearLayout.LayoutParams(-1, -2))
         }
-        cardIn(keyboardTab, R.string.updates, ::updatesCard)
-        cardIn(enginesTab, R.string.api_configuration) { box ->
-            keyStatus = SahlUi.text(this, ""); box.addView(keyStatus)
-            val input = keyInput(R.string.api_key)
-            box.addView(input)
-            box.addView(SahlUi.button(this, getString(R.string.save)) {
-                secureAction { prefs.saveApiKey(input.text.toString()); input.text.clear(); show(R.string.key_saved) }; refreshKeyStatus()
-            })
-            box.addView(SahlUi.button(this, getString(R.string.clear)) {
-                secureAction { prefs.clearApiKey(); input.text.clear(); show(R.string.key_cleared) }; refreshKeyStatus()
-            })
-            val livePanel = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = SahlUi.subShape(this@MainActivity, 12)
-                val pad = SahlUi.dp(this@MainActivity, 12)
-                setPadding(pad, pad, pad, pad)
-            }
-            val liveTitleRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            liveTitleRow.addView(TextView(this).apply {
-                text = getString(R.string.live_engine_title)
-                textSize = 14.5f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(SahlUi.ink(this@MainActivity))
-                textDirection = View.TEXT_DIRECTION_LOCALE
-            })
-            liveTitleRow.addView(
-                SahlUi.badge(this, getString(R.string.live_engine_badge), 0x2610B981, SahlUi.EMERALD_BRIGHT, 0x4D10B981),
-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 8) }
-            )
-            livePanel.addView(liveTitleRow)
-            livePanel.addView(TextView(this).apply {
-                text = getString(R.string.live_engine_model, GeminiLiveTranscribeClient.MODEL_ID)
-                textSize = 13.5f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(SahlUi.ink(this@MainActivity))
-                textDirection = View.TEXT_DIRECTION_LOCALE
-                setPadding(0, SahlUi.dp(this@MainActivity, 4), 0, SahlUi.dp(this@MainActivity, 2))
-            })
-            livePanel.addView(TextView(this).apply {
-                text = getString(R.string.live_engine_desc)
-                textSize = 12.5f
-                setTextColor(SahlUi.mutedInk(this@MainActivity))
-                textDirection = View.TEXT_DIRECTION_LOCALE
-            })
-            box.addView(livePanel, LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = SahlUi.dp(this@MainActivity, 10)
-                bottomMargin = SahlUi.dp(this@MainActivity, 6)
-            })
-            box.addView(SahlUi.divider(this))
-            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model), 15f).apply {
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            })
-            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model_desc), 12.5f).apply {
-                setTextColor(SahlUi.mutedInk(this@MainActivity))
-            })
-            val custom = EditText(this).apply {
-                hint = getString(R.string.custom_model); contentDescription = hint
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                setSingleLine(true); setText(prefs.model); setTextColor(SahlUi.ink(this@MainActivity))
-            }
-            listOf(SecurePrefs.DEFAULT_MODEL, SecurePrefs.HYDROGEN_MODEL).forEach { model ->
-                box.addView(SahlUi.button(this, model) {
-                    prefs.model = model
-                    custom.setText(model)
-                    refreshGeminiUsage()
-                })
-            }
-            box.addView(custom)
-            box.addView(SahlUi.button(this, getString(R.string.save)) {
-                val model = custom.text.toString().trim()
-                if (model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) {
-                    prefs.model = model
-                    custom.setText(prefs.model)
-                    refreshGeminiUsage()
-                    show(R.string.status_ready)
-                } else show(R.string.invalid_model)
-            })
-            test = SahlUi.button(this, getString(R.string.test_connection)) {
-                test.isEnabled = false; show(R.string.testing_connection)
-                val model = prefs.model
-                executor.execute {
-                    val response = runCatching { GeminiVoiceClient().testConnection(prefs.apiKey(), model, prefs.mode, geminiUsage) }
-                    runOnUiThread { if (!isDestroyed) {
-                        test.isEnabled = true
-                        refreshGeminiUsage()
-                        val error = response.exceptionOrNull()
-                        if (error is GeminiVoiceClient.ConnectionError) {
-                            val status = error.status.toString()
-                            show(if (error.detail.isEmpty()) getString(R.string.gemini_http_failure, status)
-                                else getString(R.string.gemini_http_failure_detail, status, error.detail))
-                        } else {
-                            show(error?.let(SahlUi::error) ?: R.string.connection_ok)
-                        }
-                    } }
-                }
-            }; box.addView(test)
-        }
-        cardIn(studioTab, R.string.gemini_usage, ::geminiUsageCard)
-        cardIn(enginesTab, R.string.groq_configuration, ::groqSettings)
-        cardIn(enginesTab, R.string.custom_glossary, ::glossarySettings)
         cardIn(enginesTab, R.string.preferences) { box ->
             val gap = SahlUi.dp(this, 8)
             box.addView(SahlUi.text(this, getString(R.string.default_mode), 14f))
@@ -366,6 +268,122 @@ class MainActivity : Activity() {
             }
             box.addView(voiceEditRow)
         }
+        cardIn(enginesTab, R.string.api_configuration) { box ->
+            val gap = SahlUi.dp(this, 8)
+            keyStatus = SahlUi.text(this, "", 13.5f).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) }
+            box.addView(keyStatus)
+            val input = keyInput(R.string.api_key)
+            box.addView(input, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap / 2; bottomMargin = gap })
+            val keyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            keyActions.addView(SahlUi.primaryButton(this, getString(R.string.save)) {
+                secureAction { prefs.saveApiKey(input.text.toString()); input.text.clear(); show(R.string.key_saved) }; refreshKeyStatus()
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+            keyActions.addView(SahlUi.button(this, getString(R.string.clear)) {
+                secureAction { prefs.clearApiKey(); input.text.clear(); show(R.string.key_cleared) }; refreshKeyStatus()
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(keyActions, LinearLayout.LayoutParams(-1, -2))
+            val livePanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = SahlUi.subShape(this@MainActivity, 12)
+                val pad = SahlUi.dp(this@MainActivity, 12)
+                setPadding(pad, pad, pad, pad)
+            }
+            val liveTitleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            liveTitleRow.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_title)
+                textSize = 14.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+            })
+            liveTitleRow.addView(
+                SahlUi.badge(this, getString(R.string.live_engine_badge), 0x2610B981, SahlUi.EMERALD_BRIGHT, 0x4D10B981),
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 8) }
+            )
+            livePanel.addView(liveTitleRow)
+            livePanel.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_model, GeminiLiveTranscribeClient.MODEL_ID)
+                textSize = 13.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(SahlUi.ink(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+                setPadding(0, SahlUi.dp(this@MainActivity, 4), 0, SahlUi.dp(this@MainActivity, 2))
+            })
+            livePanel.addView(TextView(this).apply {
+                text = getString(R.string.live_engine_desc)
+                textSize = 12.5f
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+                textDirection = View.TEXT_DIRECTION_LOCALE
+            })
+            box.addView(livePanel, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = SahlUi.dp(this@MainActivity, 12)
+                bottomMargin = SahlUi.dp(this@MainActivity, 6)
+            })
+            box.addView(SahlUi.divider(this))
+            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model), 15f).apply {
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            box.addView(SahlUi.text(this, getString(R.string.gemini_llm_model_desc), 12.5f).apply {
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+            })
+            val custom = SahlUi.inputField(this, getString(R.string.custom_model)).apply {
+                contentDescription = hint
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                setText(prefs.model)
+            }
+            val modelPresets = listOf(SecurePrefs.DEFAULT_MODEL, SecurePrefs.HYDROGEN_MODEL)
+            box.addView(
+                SahlUi.segmentedControl(
+                    this,
+                    listOf("Flash Lite", "Hydrogen"),
+                    modelPresets.indexOf(prefs.model).coerceAtLeast(0)
+                ) { idx ->
+                    val chosen = modelPresets[idx]
+                    prefs.model = chosen
+                    custom.setText(chosen)
+                    refreshGeminiUsage()
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap; bottomMargin = gap }
+            )
+            val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            customRow.addView(custom, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+            customRow.addView(SahlUi.button(this, getString(R.string.save)) {
+                val model = custom.text.toString().trim()
+                if (model.matches(Regex("[A-Za-z0-9._-]{1,100}"))) {
+                    prefs.model = model
+                    custom.setText(prefs.model)
+                    refreshGeminiUsage()
+                    show(R.string.status_ready)
+                } else show(R.string.invalid_model)
+            })
+            box.addView(customRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 10) })
+            test = SahlUi.primaryButton(this, getString(R.string.test_connection)) {
+                test.isEnabled = false; show(R.string.testing_connection)
+                val model = prefs.model
+                executor.execute {
+                    val response = runCatching { GeminiVoiceClient().testConnection(prefs.apiKey(), model, prefs.mode, geminiUsage) }
+                    runOnUiThread { if (!isDestroyed) {
+                        test.isEnabled = true
+                        refreshGeminiUsage()
+                        val error = response.exceptionOrNull()
+                        if (error is GeminiVoiceClient.ConnectionError) {
+                            val status = error.status.toString()
+                            show(if (error.detail.isEmpty()) getString(R.string.gemini_http_failure, status)
+                                else getString(R.string.gemini_http_failure_detail, status, error.detail))
+                        } else {
+                            show(error?.let(SahlUi::error) ?: R.string.connection_ok)
+                        }
+                    } }
+                }
+            }
+            box.addView(test, LinearLayout.LayoutParams(-1, -2))
+        }
+        cardIn(studioTab, R.string.gemini_usage, ::geminiUsageCard)
+        cardIn(enginesTab, R.string.groq_configuration, ::groqSettings)
+        cardIn(enginesTab, R.string.custom_glossary, ::glossarySettings)
         cardIn(keyboardTab, R.string.tab_keyboard) { box ->
             box.addView(SahlUi.text(this, getString(R.string.default_start_panel), 14f))
             val startPanels = DefaultStartPanel.entries
@@ -547,30 +565,24 @@ class MainActivity : Activity() {
             )
         }
         cardIn(keyboardTab, R.string.custom_quick_phrases_title) { box ->
-            val arInput = EditText(this).apply {
-                hint = getString(R.string.custom_quick_phrases_hint)
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                minLines = 3
+            val gap = SahlUi.dp(this, 8)
+            val arInput = SahlUi.inputField(this, getString(R.string.custom_quick_phrases_hint), multiline = true, minLinesCount = 3).apply {
                 setText(prefs.customQuickPhrasesAr)
-                setTextColor(SahlUi.ink(this@MainActivity))
             }
-            box.addView(SahlUi.text(this, getString(R.string.arabic), 13f))
-            box.addView(arInput)
-            val enInput = EditText(this).apply {
-                hint = getString(R.string.custom_quick_phrases_hint)
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                minLines = 2
+            box.addView(SahlUi.text(this, getString(R.string.arabic), 13f).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) })
+            box.addView(arInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+            val enInput = SahlUi.inputField(this, getString(R.string.custom_quick_phrases_hint), multiline = true, minLinesCount = 2).apply {
                 setText(prefs.customQuickPhrasesEn)
-                setTextColor(SahlUi.ink(this@MainActivity))
             }
-            box.addView(SahlUi.text(this, getString(R.string.english), 13f))
-            box.addView(enInput)
-            box.addView(SahlUi.button(this, getString(R.string.save)) {
+            box.addView(SahlUi.text(this, getString(R.string.english), 13f).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) })
+            box.addView(enInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+            box.addView(SahlUi.primaryButton(this, getString(R.string.save)) {
                 prefs.customQuickPhrasesAr = arInput.text.toString().trim()
                 prefs.customQuickPhrasesEn = enInput.text.toString().trim()
                 show(R.string.custom_quick_phrases_saved)
-            })
+            }, LinearLayout.LayoutParams(-1, -2))
         }
+        cardIn(keyboardTab, R.string.updates, ::updatesCard)
         cardIn(studioTab, R.string.recent_dictations) { box ->
             val (saveRow, _) = SahlUi.switchRow(this, getString(R.string.save_history), getString(R.string.save_history_desc), prefs.saveHistory) {
                 prefs.saveHistory = it
@@ -919,33 +931,27 @@ class MainActivity : Activity() {
     }
 
     private fun updatesCard(box: LinearLayout) {
+        val gap = SahlUi.dp(this, 8)
         box.addView(SahlUi.text(this, getString(R.string.update_current_version, BuildConfig.VERSION_NAME)))
-        updateStatus = SahlUi.text(this, "").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        updateStatus = SahlUi.text(this, "", 13f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         box.addView(updateStatus)
         checkUpdates = SahlUi.button(this, getString(R.string.update_check)) { checkForUpdates(manual = true) }
-        box.addView(checkUpdates)
-        updateAction = SahlUi.button(this, "") {
+        box.addView(checkUpdates, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap / 2; bottomMargin = gap })
+        updateAction = SahlUi.primaryButton(this, "") {
             if (downloadedUpdate) installUpdate()
             else availableUpdate?.let(::showUpdateSheet)
         }
-        box.addView(updateAction)
+        box.addView(updateAction, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
         refreshUpdateAction()
-        box.addView(SahlUi.button(this, "") {}.apply {
-            fun updateLabel() {
-                val enabled = prefs.automaticUpdateChecks
-                text = getString(if (enabled) R.string.update_automatic_on else R.string.update_automatic_off)
-                isSelected = enabled
-                setTextColor(if (enabled) 0xFF142A23.toInt() else SahlUi.ink(this@MainActivity))
-                backgroundTintList = ColorStateList.valueOf(
-                    if (enabled) SahlUi.GOLD else if (SahlUi.dark(this@MainActivity)) 0xFF203C32.toInt() else 0xFFE2F0EA.toInt()
-                )
-            }
-            updateLabel()
-            setOnClickListener {
-                prefs.automaticUpdateChecks = !prefs.automaticUpdateChecks
-                updateLabel()
-            }
-        })
+        box.addView(SahlUi.divider(this))
+        val autoLabel = getString(if (prefs.automaticUpdateChecks) R.string.update_automatic_on else R.string.update_automatic_off)
+        val (autoRow, _) = SahlUi.switchRow(this, autoLabel, null, prefs.automaticUpdateChecks) { checked ->
+            prefs.automaticUpdateChecks = checked
+        }
+        box.addView(autoRow)
     }
 
     private fun refreshUpdateAction() {
@@ -1205,46 +1211,44 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun keyInput(label: Int) = EditText(this).apply {
-        hint = getString(label)
+    private fun keyInput(label: Int) = SahlUi.inputField(this, getString(label), isPassword = true).apply {
         contentDescription = hint
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         isSaveEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        setSingleLine(true)
-        setTextColor(SahlUi.ink(this@MainActivity))
     }
 
     private fun groqSettings(box: LinearLayout) {
-        groqStatus = SahlUi.text(this, "")
+        val gap = SahlUi.dp(this, 8)
+        groqStatus = SahlUi.text(this, "", 13.5f).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) }
         box.addView(groqStatus)
         val input = keyInput(R.string.groq_key)
-        box.addView(input)
-        box.addView(SahlUi.button(this, getString(R.string.save)) {
+        box.addView(input, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap / 2; bottomMargin = gap })
+        val keyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        keyActions.addView(SahlUi.primaryButton(this, getString(R.string.save)) {
             secureAction { prefs.saveGroqKey(input.text.toString()); input.text.clear(); show(R.string.key_saved) }
             refreshGroqSettings()
-        })
-        box.addView(SahlUi.button(this, getString(R.string.clear)) {
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+        keyActions.addView(SahlUi.button(this, getString(R.string.clear)) {
             secureAction { prefs.clearGroqKey(); input.text.clear(); show(R.string.key_cleared) }
             refreshGroqSettings()
-        })
-        val model = EditText(this).apply {
-            hint = getString(R.string.custom_model)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(keyActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+        val model = SahlUi.inputField(this, getString(R.string.custom_model)).apply {
             contentDescription = getString(R.string.model)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setSingleLine(true)
             setText(prefs.groqModel)
-            setTextColor(SahlUi.ink(this@MainActivity))
         }
-        box.addView(SahlUi.text(this, getString(R.string.model)))
-        box.addView(model)
-        box.addView(SahlUi.button(this, getString(R.string.save_model)) {
+        box.addView(SahlUi.text(this, getString(R.string.model), 13.5f).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) })
+        val modelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        modelRow.addView(model, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+        modelRow.addView(SahlUi.button(this, getString(R.string.save_model)) {
             val value = model.text.toString().trim()
             if (value.matches(Regex("[A-Za-z0-9._-]{1,100}")) && value !in listOf(".", "..")) {
                 prefs.groqModel = value
                 show(R.string.status_ready)
             } else show(R.string.invalid_model)
         })
+        box.addView(modelRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
         val testGroq = SahlUi.button(this, getString(R.string.test_groq)) {}
         testGroq.setOnClickListener {
             testGroq.isEnabled = false
@@ -1260,11 +1264,11 @@ class MainActivity : Activity() {
                 }
             }
         }
-        box.addView(testGroq)
-        box.addView(SahlUi.text(this, getString(R.string.provider_mode)))
+        box.addView(testGroq, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+        box.addView(SahlUi.text(this, getString(R.string.provider_mode), 14f))
         providers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(providers)
-        box.addView(SahlUi.text(this, getString(R.string.groq_mode_details), 13f).apply {
+        box.addView(providers, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap / 2; bottomMargin = gap / 2 })
+        box.addView(SahlUi.text(this, getString(R.string.groq_mode_details), 12.5f).apply {
             setTextColor(SahlUi.mutedInk(this@MainActivity))
         })
         refreshGroqSettings()
@@ -1280,19 +1284,15 @@ class MainActivity : Activity() {
     }
 
     private fun glossarySettings(box: LinearLayout) {
-        val input = EditText(this).apply {
-            hint = getString(R.string.glossary_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
+        val input = SahlUi.inputField(this, getString(R.string.glossary_hint), multiline = true, minLinesCount = 3).apply {
             filters = arrayOf(InputFilter.LengthFilter(4_000))
             setText(prefs.glossary)
-            setTextColor(SahlUi.ink(this@MainActivity))
         }
-        box.addView(input)
-        box.addView(SahlUi.button(this, getString(R.string.save_glossary)) {
+        box.addView(input, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 8) })
+        box.addView(SahlUi.primaryButton(this, getString(R.string.save_glossary)) {
             prefs.glossary = input.text.toString().trim()
             show(R.string.glossary_saved)
-        })
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun loadHistory(edit: () -> Unit = {}) {
@@ -1310,20 +1310,41 @@ class MainActivity : Activity() {
         if (entries.isEmpty()) historyList.addView(SahlUi.text(this, getString(R.string.no_dictations)))
         val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, resources.configuration.locales[0])
         entries.forEach { entry ->
-            historyList.addView(SahlUi.text(this, entry.text).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
-            historyList.addView(SahlUi.text(this, getString(R.string.history_entry_details,
-                date.format(Date(entry.timestampMs)), getString(entry.mode.label), getString(entry.provider.label)), 14f))
-            val actions = LinearLayout(this)
-            actions.addView(SahlUi.icon(this, R.drawable.ic_copy, R.string.copy_dictation) {
+            val itemCard = SahlUi.column(this).apply {
+                background = SahlUi.subShape(this@MainActivity, 12)
+                val p = SahlUi.dp(this@MainActivity, 12)
+                setPadding(p, SahlUi.dp(this@MainActivity, 10), p, SahlUi.dp(this@MainActivity, 10))
+            }
+            itemCard.addView(SahlUi.text(this, entry.text, 14.5f).apply {
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            })
+            val footer = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            footer.addView(SahlUi.text(this, getString(R.string.history_entry_details,
+                date.format(Date(entry.timestampMs)), getString(entry.mode.label), getString(entry.provider.label)), 12f).apply {
+                setTextColor(SahlUi.mutedInk(this@MainActivity))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 8) })
+            footer.addView(SahlUi.icon(this, R.drawable.ic_copy, R.string.copy_dictation) {
                 val clip = ClipData.newPlainText(getString(R.string.recent_dictations), entry.text)
                 clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.dictation_copied, Toast.LENGTH_SHORT).show()
-            })
-            actions.addView(SahlUi.icon(this, R.drawable.ic_delete, R.string.delete_dictation) {
+            }.apply {
+                minimumWidth = SahlUi.dp(this@MainActivity, 36)
+                minimumHeight = SahlUi.dp(this@MainActivity, 36)
+                setPadding(SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8))
+            }, LinearLayout.LayoutParams(SahlUi.dp(this@MainActivity, 36), SahlUi.dp(this@MainActivity, 36)))
+            footer.addView(SahlUi.icon(this, R.drawable.ic_delete, R.string.delete_dictation) {
                 loadHistory { history.delete(entry.id) }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = SahlUi.dp(this@MainActivity, 12) })
-            historyList.addView(actions)
+            }.apply {
+                minimumWidth = SahlUi.dp(this@MainActivity, 36)
+                minimumHeight = SahlUi.dp(this@MainActivity, 36)
+                setPadding(SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8))
+            }, LinearLayout.LayoutParams(SahlUi.dp(this@MainActivity, 36), SahlUi.dp(this@MainActivity, 36)).apply { marginStart = SahlUi.dp(this@MainActivity, 6) })
+            itemCard.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = SahlUi.dp(this@MainActivity, 6) })
+            historyList.addView(itemCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 8) })
         }
     }
 
@@ -1347,16 +1368,14 @@ class MainActivity : Activity() {
     }
 
     private fun choices(box: LinearLayout, labels: List<String>, selected: Int, onChange: (Int) -> Unit) {
-        val group = RadioGroup(this)
-        labels.forEachIndexed { index, label -> group.addView(RadioButton(this).apply { id = View.generateViewId(); text = label; setTextColor(SahlUi.ink(this@MainActivity)); isChecked = index == selected }) }
-        group.setOnCheckedChangeListener { _, id -> onChange((0 until group.childCount).first { group.getChildAt(it).id == id }) }
-        box.addView(group)
+        box.addView(SahlUi.optionList(this, labels, selected, onChange), LinearLayout.LayoutParams(-1, -2))
     }
     private fun secureAction(block: () -> Unit) { try { block() } catch (_: Exception) { show(R.string.storage_error) } }
     private fun show(id: Int) = show(getString(id))
 
     private fun show(message: String) {
         result.text = message
+        result.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
     private fun refreshKeyStatus() {

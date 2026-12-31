@@ -236,6 +236,7 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
     ): String? {
         val input = rawInput.trim()
         if (input.length < 2) return null
+        if ((personalUnigrams[input] ?: 0) > 0) return null
         val inputKey = ArabicNormalizer.normalizeKey(input)
         val results = suggest(
             input,
@@ -249,9 +250,12 @@ internal class SymSpellEngine(private val maxEditDistance: Int = 2) {
         val topKey = ArabicNormalizer.normalizeKey(top.text)
         // High-confidence: exact normalized orthography match (e.g. "اخبارك" -> "أخبارك", "تاشيره" -> "تأشيرة")
         if (topKey == inputKey) return top.text
-        // Or distance 1 typo where input itself isn't already a known canonical word
+        // Require >= 4 chars so short dialect words (بدي، هلق، وش، أبي، ليه، كده، طب، بس) are never hijacked.
+        if (input.length < 4) return null
+        // Check base score without languageBonus so out-of-vocabulary words aren't corrupted.
+        val baseScore = top.score - languageBonus(top.text, preferredLanguage)
         val inputIsKnown = synchronized(lock) { canonicalByKey.containsKey(inputKey) }
-        if (!inputIsKnown && top.distance == 1 && top.score >= MIN_AUTOCORRECT_SCORE) {
+        if (!inputIsKnown && top.distance == 1 && baseScore >= MIN_AUTOCORRECT_SCORE) {
             return top.text
         }
         return null

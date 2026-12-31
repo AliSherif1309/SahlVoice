@@ -3,7 +3,6 @@ package com.sahl.voice
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -11,7 +10,6 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
-import android.os.Build
 import android.os.SystemClock
 import java.io.File
 import java.io.FileOutputStream
@@ -33,6 +31,9 @@ internal class AdaptiveVad(
 
     fun observe(level: Int): Boolean {
         if (samplesSeen < calibrationChunks) {
+            if (level > AMBIENT_CALIBRATION_CEILING) {
+                return true
+            }
             noiseSum += level
             samplesSeen++
             noiseFloor = noiseSum / samplesSeen
@@ -47,6 +48,10 @@ internal class AdaptiveVad(
         noiseFloor = 0
         speechThreshold = minSpeechLevel
     }
+
+    companion object {
+        const val AMBIENT_CALIBRATION_CEILING = 28
+    }
 }
 
 internal class PcmAudioStreamer(private val context: Context) {
@@ -60,7 +65,6 @@ internal class PcmAudioStreamer(private val context: Context) {
 
     private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
     private var focusRequest: AudioFocusRequest? = null
-    private var usedCommDevice = false
     private var record: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var echoCanceler: AcousticEchoCanceler? = null
@@ -232,25 +236,10 @@ internal class PcmAudioStreamer(private val context: Context) {
             focusRequest = req
             am.requestAudioFocus(req)
         }
-        if (Build.VERSION.SDK_INT >= 31) {
-            runCatching {
-                val bt = am.availableCommunicationDevices.firstOrNull { dev ->
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                }
-                if (bt != null && am.setCommunicationDevice(bt)) {
-                    usedCommDevice = true
-                }
-            }
-        }
     }
 
     private fun releaseAudioFocusAndRoute() {
         val am = audioManager ?: return
-        if (usedCommDevice && Build.VERSION.SDK_INT >= 31) {
-            runCatching { am.clearCommunicationDevice() }
-            usedCommDevice = false
-        }
         focusRequest?.let { req ->
             runCatching { am.abandonAudioFocusRequest(req) }
             focusRequest = null
