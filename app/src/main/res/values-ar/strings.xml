@@ -297,4 +297,27 @@
     <string name="kb_tools_toggle">أدوات لوحة المفاتيح</string>
     <string name="kb_switch_ime_picker">اختيار لوحة المفاتيح</string>
     <string name="sandbox_clear">مسح النص</string>
+    <string name="bme_export_action">ملاحظة ميدانية BME (Obsidian)</string>
+    <string name="bme_sheet_title">ملاحظة ميدانية BME (Obsidian)</string>
+    <string name="bme_analyzer_label">الشركة / الجهاز</string>
+    <string name="bme_note_type_label">نوع الملاحظة</string>
+    <string name="bme_type_breakdown">إصلاح عطل</string>
+    <string name="bme_type_pm">صيانة وقائية</string>
+    <string name="bme_type_quick">ملاحظة سريعة</string>
+    <string name="bme_site_hint">الموقع / المستشفى (اختياري)</string>
+    <string name="bme_serial_hint">الرقم التسلسلي (اختياري)</string>
+    <string name="bme_error_code_hint">رمز الخطأ (اختياري)</string>
+    <string name="bme_save_obsidian">حفظ في Obsidian</string>
+    <string name="bme_pick_and_save">اختر المجلد واحفظ</string>
+    <string name="bme_share_md">مشاركة .md</string>
+    <string name="bme_copy_md">نسخ MD</string>
+    <string name="bme_folder_connected">المجلد: %1$s</string>
+    <string name="bme_folder_not_set">لم يتم تحديد مجلد Obsidian بعد</string>
+    <string name="bme_change_folder">تغيير</string>
+    <string name="bme_saved_toast">تم الحفظ في Obsidian: %1$s</string>
+    <string name="bme_save_failed">تعذر حفظ ملف Markdown. أعد اختيار المجلد وحاول مجددًا.</string>
+    <string name="bme_md_copied">تم نسخ Markdown الخاص بـ Obsidian</string>
+    <string name="bme_share_failed">تعذرت مشاركة ملف Markdown</string>
+    <string name="bme_empty_sandbox">اكتب أو أملِ نصًا في منصة التجربة أولًا</string>
+    <string name="bme_quick_btn">ملاحظة BME</string>
 </resources>

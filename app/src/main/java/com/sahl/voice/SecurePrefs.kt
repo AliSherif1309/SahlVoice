@@ -194,6 +194,21 @@ class SecurePrefs internal constructor(private val prefs: SharedPreferences) {
     var customQuickPhrasesEn: String
         get() = prefs.getString("custom_quick_phrases_en", "") ?: ""
         set(value) { prefs.edit().putString("custom_quick_phrases_en", value).apply() }
+    var obsidianFolderUri: String
+        get() = prefs.getString("obsidian_folder_uri", "") ?: ""
+        set(value) { prefs.edit().putString("obsidian_folder_uri", value).apply() }
+    var obsidianFolderLabel: String
+        get() = prefs.getString("obsidian_folder_label", "") ?: ""
+        set(value) { prefs.edit().putString("obsidian_folder_label", value).apply() }
+    var bmeLastEquipment: String
+        get() = prefs.getString("bme_last_equipment", BmeAnalyzers.all.first().displayName) ?: BmeAnalyzers.all.first().displayName
+        set(value) { prefs.edit().putString("bme_last_equipment", value).apply() }
+    var bmeLastSite: String
+        get() = prefs.getString("bme_last_site", "") ?: ""
+        set(value) { prefs.edit().putString("bme_last_site", value).apply() }
+    var bmeLastNoteType: String
+        get() = prefs.getString("bme_last_note_type", BmeNoteType.BREAKDOWN_FIX.name) ?: BmeNoteType.BREAKDOWN_FIX.name
+        set(value) { prefs.edit().putString("bme_last_note_type", value).apply() }
 
     companion object {
         const val HYDROGEN_MODEL = "gemini-4-hydrogen"
