@@ -297,4 +297,27 @@
     <string name="kb_tools_toggle">Keyboard tools</string>
     <string name="kb_switch_ime_picker">Choose keyboard</string>
     <string name="sandbox_clear">Clear text</string>
+    <string name="bme_export_action">BME Field Note (Obsidian)</string>
+    <string name="bme_sheet_title">BME Field Note (Obsidian)</string>
+    <string name="bme_analyzer_label">Vendor / Analyzer</string>
+    <string name="bme_note_type_label">Note type</string>
+    <string name="bme_type_breakdown">Breakdown Fix</string>
+    <string name="bme_type_pm">PM Visit</string>
+    <string name="bme_type_quick">Quick Note</string>
+    <string name="bme_site_hint">Site / Hospital (optional)</string>
+    <string name="bme_serial_hint">Serial # (optional)</string>
+    <string name="bme_error_code_hint">Error code(s) (optional)</string>
+    <string name="bme_save_obsidian">Save to Obsidian</string>
+    <string name="bme_pick_and_save">Pick Folder &amp; Save</string>
+    <string name="bme_share_md">Share .md</string>
+    <string name="bme_copy_md">Copy MD</string>
+    <string name="bme_folder_connected">Folder: %1$s</string>
+    <string name="bme_folder_not_set">No Obsidian folder selected yet</string>
+    <string name="bme_change_folder">Change</string>
+    <string name="bme_saved_toast">Saved to Obsidian: %1$s</string>
+    <string name="bme_save_failed">Could not save Markdown file. Re-select folder and retry.</string>
+    <string name="bme_md_copied">Obsidian Markdown copied</string>
+    <string name="bme_share_failed">Could not share Markdown file</string>
+    <string name="bme_empty_sandbox">Type or dictate text in the sandbox first</string>
+    <string name="bme_quick_btn">BME Obsidian</string>
 </resources>

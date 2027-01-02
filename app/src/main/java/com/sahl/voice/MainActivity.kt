@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private var availableUpdate: AppUpdater.Release? = null
     private var downloadedUpdate = false
     private var waitingForInstallPermission = false
+    private var pendingBmeExport: Pair<String, String>? = null
+    private var bmeFolderStatusRef: TextView? = null
+    private var bmeSaveButtonRef: Button? = null
     private var resumed = false
     private val historyExecutor = Executors.newSingleThreadExecutor()
     private val history by lazy { DictationHistory(File(noBackupFilesDir, DictationHistory.FILENAME)) }
@@ -180,6 +183,15 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
             }
+            clearRow.addView(SahlUi.primaryButton(this, getString(R.string.bme_quick_btn)) {
+                val text = sandbox.text.toString().trim()
+                if (text.isBlank()) show(R.string.bme_empty_sandbox)
+                else showBmeFieldNoteSheet(text, System.currentTimeMillis())
+            }.apply {
+                minHeight = SahlUi.dp(this@MainActivity, 36)
+                minimumHeight = SahlUi.dp(this@MainActivity, 36)
+                textSize = 12.5f
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = SahlUi.dp(this@MainActivity, 8) })
             clearRow.addView(SahlUi.button(this, getString(R.string.sandbox_clear)) {
                 sandbox.text.clear()
             }.apply {
@@ -1062,6 +1074,24 @@ class MainActivity : Activity() {
         if (requestCode == UPDATE_INSTALL_PERMISSION && waitingForInstallPermission) {
             waitingForInstallPermission = false
             if (updater.canInstall()) installUpdate()
+        } else if (requestCode == OBSIDIAN_FOLDER_PICK_REQUEST && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            if (BmeObsidianExporter.persistFolderUri(this, prefs, uri)) {
+                bmeFolderStatusRef?.text = getString(R.string.bme_folder_connected, prefs.obsidianFolderLabel)
+                bmeSaveButtonRef?.text = getString(R.string.bme_save_obsidian)
+                val pending = pendingBmeExport
+                pendingBmeExport = null
+                if (pending != null) {
+                    val saved = BmeObsidianExporter.saveToObsidianFolder(this, prefs, pending.first, pending.second)
+                    saved.fold(
+                        { name -> show(getString(R.string.bme_saved_toast, name)) },
+                        { show(R.string.bme_save_failed) }
+                    )
+                }
+            } else {
+                pendingBmeExport = null
+                show(R.string.bme_save_failed)
+            }
         }
     }
 
@@ -1326,6 +1356,13 @@ class MainActivity : Activity() {
                 date.format(Date(entry.timestampMs)), getString(entry.mode.label), getString(entry.provider.label)), 12f).apply {
                 setTextColor(SahlUi.mutedInk(this@MainActivity))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 8) })
+            footer.addView(SahlUi.icon(this, R.drawable.ic_bme_note, R.string.bme_export_action) {
+                showBmeFieldNoteSheet(entry.text, entry.timestampMs)
+            }.apply {
+                minimumWidth = SahlUi.dp(this@MainActivity, 36)
+                minimumHeight = SahlUi.dp(this@MainActivity, 36)
+                setPadding(SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8), SahlUi.dp(this@MainActivity, 8))
+            }, LinearLayout.LayoutParams(SahlUi.dp(this@MainActivity, 36), SahlUi.dp(this@MainActivity, 36)).apply { marginEnd = SahlUi.dp(this@MainActivity, 6) })
             footer.addView(SahlUi.icon(this, R.drawable.ic_copy, R.string.copy_dictation) {
                 val clip = ClipData.newPlainText(getString(R.string.recent_dictations), entry.text)
                 clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
@@ -1422,10 +1459,201 @@ class MainActivity : Activity() {
         executor.shutdownNow(); historyExecutor.shutdown(); super.onDestroy()
     }
 
+    private fun showBmeFieldNoteSheet(transcript: String, timestampMs: Long) {
+        val dialog = Dialog(this)
+        val gap = SahlUi.dp(this, 8)
+        val sheet = SahlUi.column(this).apply {
+            background = cardBackground()
+            layoutDirection = resources.configuration.layoutDirection
+            val pad = SahlUi.dp(this@MainActivity, 16)
+            setPadding(pad, pad, pad, pad)
+        }
+        sheet.addView(TextView(this).apply {
+            text = getString(R.string.bme_sheet_title)
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(SahlUi.ink(this@MainActivity))
+            textDirection = View.TEXT_DIRECTION_LOCALE
+        })
+        sheet.addView(SahlUi.text(this, transcript.take(180) + if (transcript.length > 180) "…" else "", 12.5f).apply {
+            setTextColor(SahlUi.mutedInk(this@MainActivity))
+            maxLines = 2
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        })
+
+        // Analyzer / Vendor quick chips
+        var selectedAnalyzer = BmeAnalyzers.find(prefs.bmeLastEquipment)
+        var selectedType = BmeNoteType.fromStored(prefs.bmeLastNoteType)
+
+        sheet.addView(SahlUi.sectionLabel(this, getString(R.string.bme_analyzer_label)))
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipViews = mutableListOf<TextView>()
+        fun refreshChipStyles() {
+            chipViews.forEachIndexed { idx, chip ->
+                val active = BmeAnalyzers.all[idx].displayName == selectedAnalyzer.displayName
+                chip.setTextColor(if (active) Color.WHITE else SahlUi.ink(this@MainActivity))
+                chip.background = if (active) {
+                    SahlUi.pillShape(SahlUi.EMERALD)
+                } else {
+                    SahlUi.pillShape(SahlUi.subSurface(this@MainActivity), SahlUi.border(this@MainActivity), SahlUi.dp(this@MainActivity, 1).coerceAtLeast(1))
+                }
+            }
+        }
+        BmeAnalyzers.all.forEach { analyzer ->
+            val chip = TextView(this).apply {
+                text = analyzer.displayName
+                textSize = 12.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPaddingRelative(SahlUi.dp(this@MainActivity, 12), SahlUi.dp(this@MainActivity, 7), SahlUi.dp(this@MainActivity, 12), SahlUi.dp(this@MainActivity, 7))
+                setOnClickListener {
+                    selectedAnalyzer = analyzer
+                    prefs.bmeLastEquipment = analyzer.displayName
+                    refreshChipStyles()
+                }
+            }
+            chipViews.add(chip)
+            chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = SahlUi.dp(this@MainActivity, 6) })
+        }
+        refreshChipStyles()
+        sheet.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+
+        // Note type segmented control
+        sheet.addView(SahlUi.sectionLabel(this, getString(R.string.bme_note_type_label)))
+        val noteTypes = BmeNoteType.entries
+        sheet.addView(
+            SahlUi.segmentedControl(
+                this,
+                listOf(getString(R.string.bme_type_breakdown), getString(R.string.bme_type_pm), getString(R.string.bme_type_quick)),
+                noteTypes.indexOf(selectedType).coerceAtLeast(0)
+            ) { idx ->
+                selectedType = noteTypes[idx]
+                prefs.bmeLastNoteType = selectedType.name
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap }
+        )
+
+        // Optional compact fields
+        val siteInput = SahlUi.inputField(this, getString(R.string.bme_site_hint)).apply {
+            setText(prefs.bmeLastSite)
+        }
+        val serialInput = SahlUi.inputField(this, getString(R.string.bme_serial_hint))
+        val errorInput = SahlUi.inputField(this, getString(R.string.bme_error_code_hint))
+        sheet.addView(siteInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 6) })
+        val pairRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pairRow.addView(serialInput, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = SahlUi.dp(this@MainActivity, 6) })
+        pairRow.addView(errorInput, LinearLayout.LayoutParams(0, -2, 1f))
+        sheet.addView(pairRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+
+        fun buildPayload(): Pair<String, String> {
+            val site = siteInput.text.toString().trim()
+            prefs.bmeLastSite = site
+            prefs.bmeLastEquipment = selectedAnalyzer.displayName
+            prefs.bmeLastNoteType = selectedType.name
+            val input = BmeFieldNoteInput(
+                transcript = transcript,
+                noteType = selectedType,
+                equipment = selectedAnalyzer.displayName,
+                vendor = selectedAnalyzer.vendor,
+                site = site,
+                serialNumber = serialInput.text.toString().trim(),
+                errorCode = errorInput.text.toString().trim(),
+                timestampMs = timestampMs
+            )
+            return BmeFieldNoteFormatter.buildFileName(input) to BmeFieldNoteFormatter.formatMarkdown(input)
+        }
+
+        // Folder status strip
+        val folderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val folderLabel = SahlUi.text(
+            this,
+            if (BmeObsidianExporter.hasSavedFolder(prefs)) getString(R.string.bme_folder_connected, prefs.obsidianFolderLabel)
+            else getString(R.string.bme_folder_not_set),
+            12f
+        ).apply { setTextColor(SahlUi.mutedInk(this@MainActivity)) }
+        val changeFolderBtn = SahlUi.button(this, getString(R.string.bme_change_folder)) {
+            pendingBmeExport = null
+            startActivityForResult(BmeObsidianExporter.pickFolderIntent(), OBSIDIAN_FOLDER_PICK_REQUEST)
+        }.apply {
+            textSize = 12f
+            minHeight = SahlUi.dp(this@MainActivity, 32)
+            minimumHeight = SahlUi.dp(this@MainActivity, 32)
+        }
+        folderRow.addView(folderLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+        folderRow.addView(changeFolderBtn, LinearLayout.LayoutParams(-2, -2))
+        sheet.addView(folderRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 6) })
+
+        // Primary Save to Obsidian button
+        val saveBtn = SahlUi.primaryButton(
+            this,
+            getString(if (BmeObsidianExporter.hasSavedFolder(prefs)) R.string.bme_save_obsidian else R.string.bme_pick_and_save)
+        ) {
+            val (fileName, markdown) = buildPayload()
+            if (!BmeObsidianExporter.hasSavedFolder(prefs)) {
+                pendingBmeExport = fileName to markdown
+                dialog.dismiss()
+                startActivityForResult(BmeObsidianExporter.pickFolderIntent(), OBSIDIAN_FOLDER_PICK_REQUEST)
+            } else {
+                val res = BmeObsidianExporter.saveToObsidianFolder(this, prefs, fileName, markdown)
+                res.fold(
+                    { name ->
+                        show(getString(R.string.bme_saved_toast, name))
+                        dialog.dismiss()
+                    },
+                    { show(R.string.bme_save_failed) }
+                )
+            }
+        }
+        bmeFolderStatusRef = folderLabel
+        bmeSaveButtonRef = saveBtn
+        sheet.addView(saveBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+
+        // Share .md + Copy MD fallback row
+        val fallbackRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fallbackRow.addView(SahlUi.button(this, getString(R.string.bme_share_md)) {
+            val (fileName, markdown) = buildPayload()
+            if (BmeObsidianExporter.shareMarkdown(this, fileName, markdown)) {
+                dialog.dismiss()
+            } else {
+                show(R.string.bme_share_failed)
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = gap })
+        fallbackRow.addView(SahlUi.button(this, getString(R.string.bme_copy_md)) {
+            val (_, markdown) = buildPayload()
+            val clip = ClipData.newPlainText(getString(R.string.bme_sheet_title), markdown)
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            show(R.string.bme_md_copied)
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        sheet.addView(fallbackRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = SahlUi.dp(this@MainActivity, 6) })
+
+        sheet.addView(SahlUi.button(this, getString(R.string.cancel)) { dialog.dismiss() }, LinearLayout.LayoutParams(-1, -2))
+
+        val container = ScrollView(this).apply { addView(sheet) }
+        dialog.setOnDismissListener {
+            if (bmeFolderStatusRef === folderLabel) bmeFolderStatusRef = null
+            if (bmeSaveButtonRef === saveBtn) bmeSaveButtonRef = null
+        }
+        dialog.setContentView(container)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(-1, -2)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
+
     private companion object {
         const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
         const val UPDATE_INSTALL_PERMISSION = 11
         const val VOICE_SAMPLE_PERMISSION = 12
+        const val OBSIDIAN_FOLDER_PICK_REQUEST = 13
     }
 }
 
