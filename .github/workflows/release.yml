@@ -37,7 +37,6 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEY_PASS || secrets.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" ]]; then
             echo "::notice::Signed APK skipped because the keystore or its password is missing."
@@ -60,8 +59,24 @@ jobs:
             echo "::add-mask::$KEY_ALIAS"
             export KEY_ALIAS
           fi
-          export VERSION_CODE=$((RUN_NUMBER + 1))
-          export VERSION_NAME="1.0.$RUN_NUMBER"
+          VERSION_NAME=$(sed -n 's/.*versionName *= *providers\.environmentVariable("VERSION_NAME")\.getOrElse("\([^"]*\)").*/\1/p' app/build.gradle.kts | head -n 1)
+          if [[ -z "$VERSION_NAME" ]]; then
+            VERSION_NAME=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          fi
+          if [[ -z "$VERSION_NAME" ]]; then
+            echo "::error::Could not determine versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          VERSION_CODE=$(sed -n 's/.*versionCode *= *providers\.environmentVariable("VERSION_CODE")\.getOrElse("\([^"]*\)").*/\1/p' app/build.gradle.kts | head -n 1)
+          if [[ -z "$VERSION_CODE" ]]; then
+            VERSION_CODE=$(sed -n 's/.*versionCode *= *\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          fi
+          if [[ -z "$VERSION_CODE" ]]; then
+            echo "::error::Could not determine versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          export VERSION_CODE
+          export VERSION_NAME
           ./gradlew --no-daemon assembleRelease
           APK="SahlVoice-v$VERSION_NAME.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK"
